@@ -1,5 +1,9 @@
 # 测试与复现
 
+验证分为 Rust 功能回归、数据库集成、浏览器运行时、独立协议与真实数据基准。各类结果由 [验证总览](VERIFICATION.md) 关联到具体执行记录。
+
+## Rust 编译与功能回归
+
 在项目根目录执行：
 
 ```sh
@@ -11,49 +15,33 @@ python3 scripts/smoke.py
 python3 scripts/verify_lossless.py
 python3 scripts/verify_repairs.py
 cargo run --release -p topobuf --example wkb_convert
-cargo run --release -p topobuf --example benchmark -- 64
 ```
 
-`tests/wkb.rs` 的hex golden来自固定坐标和明确的字节布局，不依赖本项目encoder生成所有输入；覆盖XY/XYZ、端序、EWKB SRID、ISO XYZ、六类几何/EMPTY和错误输入。
+| 测试 | 覆盖能力 |
+|---|---|
+| tests/wkb.rs | 固定字节布局向量，XY/XYZ、大小端、EWKB SRID、ISO XYZ、六类几何与异常输入 |
+| tests/lossless.rs | Float64 位模式、正负零、次正规数、极值、1 ULP、重复顶点与四种压缩 |
+| tests/roundtrip.rs | 共享边、已有节点拆分、输入几何保持、跨层共享、Schema、64 位数据及局部读取 |
+| tests/repairs.rs | 显式 Schema/Metadata、精度保护、空 XYZ/WKT、自适应拆批和可中断回调 |
+| tests/security.rs | 截断、bit 变异、偏移、CRC、解压与展开预算、异常输入受控返回 |
+| tests/browser_transport.rs | 目录与 frame、列式结构校验及资源限制 |
 
-`tests/roundtrip.rs`覆盖反向共享边、既有节点拆分、不自动求交、跨层共享、四codec、分块schema、64位精度、NULL/EMPTY和缺失属性、TopoJSON XY/Z、坐标逐位保真、Spool及局部读取。
+Python 独立脚本以 struct 产生 WKB/EWKB 输入，按六十四组方言、字节序、维度和压缩组合执行精确字节比较。CLI 脚本运行 Release 可执行文件，验证 Context、图层、64 位 ID、范围读取与原子输出保护。
 
-`tests/security.rs`覆盖容器全部截断前缀、逐字节单bit变异、长度/偏移/索引/校验、解压预算、字典展开预算、随机小输入无panic、NULL类型和native CRS JSON往返。
+## PostGIS 集成
 
-`scripts/smoke.py`启动真正的release CLI完成文件转换、bbox、64位ID、NDJSON图层、端序和覆盖保护；临时文件在结束时清理，JSON记录写入out/smoke-report.json。
-
-## PostGIS集成测试
-
-只对可抛弃、明确授权的PostGIS数据库设置变量，不指向生产库：
+使用可抛弃、已明确授权的隔离数据库，每次验证准备新的测试库：
 
 ```sh
 export TOPOBUF_TEST_DATABASE_URL='postgresql://test_user:test_password@127.0.0.1:15432/postgres'
 cargo test -p topobuf-postgis -- --ignored --nocapture
 ```
 
-普通cargo test刻意跳过需要外部数据库的测试；不能把ignored算为通过。实际执行情况见VERIFICATION.md。本次开发使用独立临时PostgreSQL实例，测试后停止并删除，未改用户业务库。
+数据库用例通过显式环境变量启用，创建专用表、Domain 和空间参考记录。结果按实际执行单独计数，覆盖游标、Float64 字节、嵌套 Numeric Domain、明确类型空表和本地 SRID 与权威 CRS 映射。完成后清理隔离测试实例。
 
-## 基准的解读
+## 浏览器 TS/WASM
 
-benchmark示例生成共享边界的规则面网格，分别测量单次encode/decode，并验证几何和属性一致。encode包含拓扑构建。输出文件体积和单次耗时，不包含峰值RSS、网络开销或生产PostGIS吞吐；不能据此宣称普遍快于Geobuf/FlatGeobuf。
-
-不同格式比较必须控制CRS、无损要求、属性、压缩算法、Chunk大小、是否包含拓扑构建、冷启动/缓存及线程数。Point、复杂道路、行政区、地块和低共享比例数据还需分别评测。
-
-## 0.2 坐标无损测试
-
-`cargo test -p topobuf --test lossless`逐位比较to_bits()；覆盖随机有限Float64、正负零、次正规数、极值、相邻1 ULP、重复顶点、六类几何XY/XYZ及大小端WKB/EWKB。四种压缩均须通过。
-
-历史0.1 golden保留为版本拒绝测试，不能用于宣称0.2支持量化存储。
-
-`python3 scripts/verify_lossless.py`用Python struct独立产生WKB/EWKB，测试Point/LineString、XY/XYZ、两种方言、大小端和四种压缩的64组CLI往返，并要求相同方言/字节序输出与输入字节一致。另检查被移除的有损参数会被拒绝。
-
-## 0.2.1 修复回归
-
-`tests/repairs.rs` 覆盖显式 Schema/Metadata、高精度属性拒绝、空XYZ/WKT、预算拆批、增量读取和回调取消。`scripts/verify_repairs.py` 验证实际CLI上下文和受限物化场景。
-
-`topobuf-postgis/tests/repairs.rs` 创建测试专用表、Domain 和空间参考行，只可运行在可抛弃数据库中；重复执行请换新测试数据库。普通测试的 ignored 不计为通过。
-
-## 浏览器运行时回归（0.2.2）
+先按 [浏览器构建说明](BROWSER.md) 准备 wasm32 target 和匹配的 wasm-bindgen，再执行：
 
 ```sh
 pnpm install --frozen-lockfile
@@ -64,4 +52,36 @@ pnpm exec playwright install chromium firefox webkit
 pnpm test:browser
 ```
 
-测试自动选择空闲回环端口，验证三种浏览器引擎、开发服务及构建后的静态资产。Rust browser_transport 测试覆盖不展开 Feature 的校验路径。实际本轮记录见 BROWSER-VERIFICATION.md。
+主套件在 Chromium、Firefox、WebKit 中验证直接 WASM、Worker、六类几何、独立 TypedArray、BigInt、Range/ETag、队列和字节预算、取消重建、开发及生产资产。执行批次与日志见 [浏览器验证](BROWSER-VERIFICATION.md)。
+
+独立 HTTP 服务套件使用真实构建后的 JS、WASM 与 Worker：
+
+```sh
+node scripts/build-browser-audit.mjs
+pnpm exec playwright test --config playwright.audit.config.ts
+```
+
+对应执行范围与结果见 [独立协议验证](BROWSER-CONTRACT-VERIFICATION.md)。
+
+## 真实数据基准
+
+| 数据 | 覆盖指标 | 复现入口 |
+|---|---|---|
+| building.geojson | 五格式体积、全量读取、导出、进程 RSS、XYZ 保真和 Arc 复用 | [building 步骤](../benchmarks/building/README.md) |
+| lucc.geojson | 上述指标，以及坐标、属性、offsets、引用、字典、索引逐字节占用 | [LUCC 步骤](../benchmarks/lucc/README.md) |
+
+源数据只读使用，产物写入各自的 `out/benchmark-*`。原生坐标始终保持原始 Float64 精度；各格式通过稳定要素标识对齐，再比较部件、环、有序坐标、属性键和值。
+
+速度统计分为格式视图与完整对象还原。正式读取预热 2 次、测量 7 次，导出运行 3 次；均取中位数。输入已在内存的解码、热缓存文件读取、完整导出和进程 RSS 分开报告。GeoArrow 内部 Zstd 的本次指标范围为文件体积及原生解压后的保真。
+
+相同 gzip-6 的整文件体积比较对应全量传输，独立 Chunk 压缩对应分段读取。不同格式的数值物理宽度、空间索引和默认安全校验路径随实现记录。原始数据 SHA-256、参数和精确字节表见 [基准总览](BENCHMARKS.md) 与 [机器可读资料](benchmarks/README.md)。
+
+## 合成与历史向量
+
+```sh
+cargo run --release -p topobuf --example benchmark -- 64
+```
+
+该合成样例记录规则相邻面网格的单次编码、解码与文件体积，编码包括拓扑构建。结果按该样例独立解释。
+
+历史 0.1 Golden 用于版本识别和迁移提示测试，0.2 Golden 用于原始 Float64 坐标存储校验；历史日志保留其原执行版本与环境，当前数值来源以各记录链接为准。

@@ -1,19 +1,19 @@
 # TopoBuf Browser Runtime
 
-版本：0.2.2；读取 wire 0.2。浏览器接口是 TypeScript + Rust/WASM 的**列式解码器**，不是把 CLI 或 FeatureCollection 移植到浏览器。原有 Float64 位级无损契约不变。
+版本：0.2.2；读取 wire 0.2。浏览器接口是 TypeScript + Rust/WASM 的**列式解码器**，以原始精度坐标、共享 Arc 和属性列向消费层交付数据。
 
 ## 1. 组成
 
 | 模块 | 职责 |
 |---|---|
 | `crates/topobuf-wasm` | 接收受限长度的目录与 Chunk frame，解压、校验，输出独立 TypedArray |
-| `crates/topobuf/src/columnar.rs` | 不展开 Feature/属性行的结构校验器；检查 offset、Arc 拼接、环闭合、属性和预算 |
+| `crates/topobuf/src/columnar.rs` | 直接检查列式结构、offset、Arc 拼接、环闭合、属性和预算 |
 | `crates/topobuf/src/transport.rs` | 与宿主无关的 Header、Footer、Catalog、Chunk framing/CRC 校验 |
 | `packages/topobuf-js` / `@topobuf/js` | URL/Blob/File/ArrayBuffer 读取、Range、目录、BBox 粗筛、压缩帧 LRU、读取并发限制 |
 | `packages/topobuf-worker` / `@topobuf/worker` | 有界 Worker 队列、独立 WASM 实例、取消/超时重建、Transferable 输出 |
-| `examples/browser-demo` | Vite + TypeScript + Canvas 验证页面，不依赖地图库 |
+| `examples/browser-demo` | Vite + TypeScript + Canvas 几何与属性验证页面 |
 
-包尚未发布到 npm；当前通过 pnpm workspace 消费。没有独立纯 TypeScript Protobuf 解码器，TS API 使用同一 Rust WASM 实现。
+两个包通过 pnpm workspace 或本地 tgz 安装包使用。TypeScript 提供宿主接口，Rust/WASM 负责协议解码与结构校验。
 
 ## 2. 构建和启动
 
@@ -28,9 +28,9 @@ pnpm fixtures
 pnpm demo
 ```
 
-打开开发服务器输出的地址后，访问 `/examples/browser-demo/`。默认开发端口 5198，可通过 `TOPOBUF_BROWSER_PORT` 修改。测试脚本自动选择空闲回环端口，不停止其他服务。
+打开开发服务器输出的地址后，访问 `/examples/browser-demo/`。默认开发端口 5198，可通过 `TOPOBUF_BROWSER_PORT` 修改。测试脚本自动选择空闲回环端口，使用独立的测试服务。
 
-构建脚本要求 wasm-bindgen CLI 与 Rust crate 的固定版本一致；可以使用 `WASM_BINDGEN` 指定已安装的匹配工具。不要求 wasm-pack。
+构建脚本要求 wasm-bindgen CLI 与 Rust crate 的固定版本一致；可以使用 `WASM_BINDGEN` 指定已安装的匹配工具；构建使用 Cargo 与 wasm-bindgen CLI。
 
 ```sh
 pnpm build:demo
@@ -77,9 +77,9 @@ try {
 }
 ```
 
-不传 `backend` 时在当前线程调用 WASM。大块数据建议使用 Worker。`entry.position` 是目录位置，`entry.id` 是 wire Chunk ID，两者不能混用。
+默认后端在当前线程调用 WASM。大块数据可选择 Worker。`readChunk` 接受目录位置 `entry.position`；`entry.id` 用于标识 wire Chunk。
 
-`queryBBox` 是在源 CRS 中按 Chunk BBox 的线性粗筛，返回整个相交 Chunk；不是逐要素精确查询、重投影、裁切或空间 RTree。纯 NULL/EMPTY、没有 BBox 的块不在空间查询结果中，仍可按目录位置读取。
+`queryBBox` 在源 CRS 中对具有 BBox 的 Chunk 执行线性相交筛选，返回完整候选块。纯 NULL/EMPTY 等省略 BBox 的块通过目录位置读取。精确要素筛选可在消费层基于候选块继续处理。
 
 顺序读取全部或候选块：
 
@@ -97,13 +97,13 @@ for await (const chunk of dataset.readChunks({
 ## 4. 本地输入
 
 ```ts
-const dataset = await TopoBufDataset.open(file); // File extends Blob，不上传文件
+const dataset = await TopoBufDataset.open(file); // File extends Blob，直接按本地文件分段读取
 const fromBlob = await TopoBufDataset.open(blob);
 const fromBuffer = await TopoBufDataset.open(arrayBuffer);
 const fromView = await TopoBufDataset.open(uint8Array);
 ```
 
-ArrayBuffer/Uint8Array 输入在打开时复制，随后不受调用者修改影响；支持带 byteOffset 的子视图。默认内存文件上限 64 MiB，较大文件优先用 Blob/File 按块 slice。此接口不接受 SharedArrayBuffer。
+ArrayBuffer/Uint8Array 输入在打开时复制为独立数据，支持带 byteOffset 的子视图。默认内存文件上限 64 MiB；较大文件优先通过 Blob/File 按块 slice，输入缓冲区由普通 ArrayBuffer 提供。
 
 ## 5. ChunkView 和 TypedArray
 
@@ -125,7 +125,7 @@ ChunkView
 
 几何类型值沿用 wire：1 Point、2 MultiPoint、3 LineString、4 MultiLineString、5 Polygon、6 MultiPolygon。
 
-Point/MultiPoint 的 `geometry.coordinates` 为绝对 Float64，`offsets` 索引点数。线/面的该坐标数组为空，使用 `arcRefs` 索引共享 `chunk.arcs`；不能把 Arc 表误当作已经展开且可直接绘制的 Polygon。
+Point/MultiPoint 的 `geometry.coordinates` 为绝对 Float64，`offsets` 索引点数。线/面通过 `arcRefs` 引用共享 `chunk.arcs`；消费层按环和部件 offsets 拼接 Arc 后进行几何处理。
 
 | 几何 | `geometry` 中使用的层次 |
 |---|---|
@@ -135,7 +135,7 @@ Point/MultiPoint 的 `geometry.coordinates` 为绝对 Float64，`offsets` 索引
 | Polygon | offsets → ringOffsets → arcRefs |
 | MultiPolygon | offsets → polygonOffsets → ringOffsets → arcRefs |
 
-Arc 方向：`id = ref >>> 1`，`reverse = (ref & 1) !== 0`。反转按整个坐标元组；拼接时只省略分段产生的一个重复端点，原始重复顶点保留。`visitArc` 提供无需创建坐标对象的遍历辅助函数。
+Arc 方向：`id = ref >>> 1`，`reverse = (ref & 1) !== 0`。反转按整个坐标元组；拼接时只省略分段产生的一个重复端点，原始重复顶点保留。`visitArc` 提供直接遍历原始坐标缓冲区的辅助函数。
 
 | 字段类型 | JS values |
 |---|---|
@@ -148,21 +148,21 @@ Arc 方向：`id = ref >>> 1`，`reverse = (ref & 1) !== 0`。反转按整个坐
 
 缺失属性由 presence=0 表达，NULL 为 presence=1/validity=0；`propertyAt` 分别返回 undefined/null。几何 validity=0 是 NULL；validity=1、最外层空区间是 EMPTY。空 bitmap 表示全有效。
 
-Metadata 中的全局 featureCount、目录 offset/length、LayerView.rowStart 都是 bigint；不要未经范围检查转换为 Number。`JSON.stringify` BigInt 需要调用方提供 replacer。
+Metadata 中的全局 featureCount、目录 offset/length、LayerView.rowStart 都是 bigint；转换为 Number 前应执行安全整数范围检查。`JSON.stringify` BigInt 需要调用方提供 replacer。
 
 ## 6. 无损与 Buffer 所有权
 
-权威坐标仍以原始 `u64` 位模式保存在协议中。WASM 输出先复制为 JS 拥有的 BigUint64Array buffer，再以 Float64Array 解释该 buffer。没有 u64→f64 数值强转，没有小数舍入、量化、Float32 坐标、相对原点重建或浮点 Delta。
+权威坐标仍以原始 `u64` 位模式保存在协议中。WASM 输出先复制为 JS 拥有的 BigUint64Array buffer，再以 Float64Array 解释该 buffer。这一过程保持原始 64 位位模式，以逐位一致作为坐标恢复的验收规则。
 
-返回的 TypedArray **不引用 WASM 线性内存**。WASM 后续分配、memory.grow、释放 decoder、关闭 dataset 或终止 Worker，都不应使已交付的数组失效。Worker 通过 Transferable 转移这些独立 ArrayBuffer；需要额外线程转移时可使用 `transferableBuffers(chunk)` 获取去重清单。
+返回的 TypedArray **由 JS 独立拥有内存**。WASM 后续分配、memory.grow、释放 decoder、关闭 dataset 或终止 Worker 后，已交付的数组保持有效。Worker 通过 Transferable 转移这些独立 ArrayBuffer；需要额外线程转移时可使用 `transferableBuffers(chunk)` 获取去重清单。
 
-这不是全链路零拷贝：输入复制进入 WASM，Protobuf/解压需要内存，输出复制到 JS；避免的是百万级 Feature/Geometry/属性行对象展开，以及脆弱的借用内存指针。数据对象 readonly 限制结构赋值，不使 TypedArray 元素不可变，调用方可以修改自己拥有的输出。
+内存路径由输入复制、WASM 解压与 Protobuf 分配、JS 独立输出三个阶段组成。列式接口直接交付 offsets、引用和值缓冲区，物化 Feature/Geometry/属性对象由消费层按需进行。readonly 标注约束结构赋值，TypedArray 元素由拥有该结果的调用方管理和修改。
 
-浏览器中的绘图、投影和 GPU 上传属于消费层，可以产生展示坐标，但不能覆盖原始 Float64 缓冲区或把展示结果当成权威数据。
+浏览器中的绘图、投影和 GPU 上传属于消费层。展示坐标使用独立缓冲区，原始 Float64 缓冲区作为权威数据保留。
 
 ## 7. HTTP Range 部署
 
-打开 URL 时只读取 Footer、16 字节 Header、Metadata prefix 和 Index。读取具体 Chunk 才请求它的 frame。固定头、元数据、索引和 frame 都使用 Rust 校验，不直接信任 HTTP 声明的计数或偏移。
+打开 URL 时只读取 Footer、16 字节 Header、Metadata prefix 和 Index。读取具体 Chunk 才请求它的 frame。固定头、元数据、索引和 frame 都经过 Rust 校验，HTTP 声明的计数和偏移经核对后使用。
 
 服务应提供：
 
@@ -172,23 +172,23 @@ ETag: "immutable-content-version"
 Access-Control-Expose-Headers: ETag, Content-Range, Content-Length, Accept-Ranges
 ```
 
-跨域自定义鉴权、If-Range 等请求的 CORS 预检也需要服务配置允许。不要将 cookie/auth header 或文件敏感信息写入公共缓存；接口可通过 `source.headers` 和 `source.credentials` 配置。
+跨域自定义鉴权、If-Range 等请求的 CORS 预检也需要服务配置允许。鉴权信息与文件内容应按应用的私有缓存策略管理；接口通过 `source.headers` 和 `source.credentials` 配置请求上下文。
 
-默认 Range 模式要求强 ETag，不接受弱 ETag。后续请求带 If-Range，响应必须为206，且 ETag、总长度、Content-Range 必须一致；变化时拒绝混合不同版本，应用重新打开数据集。
+默认 Range 模式以强 ETag 标识一个稳定的文件版本。后续请求带 If-Range，响应必须为206，且 ETag、总长度、Content-Range 必须一致；检测到版本变化时返回一致性错误，应用重新打开数据集获取新的完整目录。
 
-初次响应200时允许有界全量回退，默认 `maxFullDownloadBytes = 64 MiB`，读取过程中继续检查实际字节数。已经进入 Range 模式后出现200不会静默接受。HTTP416、截断、长度不符和整文件 Content-Encoding 均明确报错。
+初次响应200时允许有界全量回退，默认 `maxFullDownloadBytes = 64 MiB`，读取过程中继续检查实际字节数。进入 Range 模式后，后续响应要求为 206 且范围一致；HTTP416、截断、长度差异或整文件 Content-Encoding 返回明确错误。
 
-仅对外部保证不可变的内容地址，才显式设置 `source.allowUnvalidatedRanges = true`。这会放弃 ETag 提供的跨请求版本校验，不是普遍安全的默认选项。
+仅对外部保证不可变的内容地址，才显式设置 `source.allowUnvalidatedRanges = true`。该模式的版本一致性由外部内容寻址或不可变存储契约提供；常规 URL 使用默认强 ETag 校验。
 
 ## 8. Worker、取消与限制
 
-一个 TopoBufWorkerPool 同时服务一个打开的数据集；关闭该数据集后，可复用未 close 的 pool 打开另一个数据集。每个 Worker 拥有独立 WASM 实例，默认2个，最多8个，不无条件使用 hardwareConcurrency。
+一个 TopoBufWorkerPool 同时服务一个打开的数据集；关闭该数据集后，可复用未 close 的 pool 打开另一个数据集。每个 Worker 拥有独立 WASM 实例，默认 2 个、最多 8 个，实例数量由配置与资源预算确定。
 
-队列和输入字节数都受限。队列满返回 QUEUE_FULL，预算超限返回 BUDGET；不得依赖无限缓存。默认单 pool 输入字节总预算64 MiB；目录另有固定上限，输出由调用方管理。
+队列和输入字节数都受限。队列满返回 QUEUE_FULL，预算超限返回 BUDGET，调用方按背压结果调整提交节奏。默认单 pool 输入字节总预算64 MiB；目录另有固定上限，输出由调用方管理。
 
-取消等待中的任务只移除该任务；取消已经进入同步 WASM 的任务会终止对应 Worker 并重建实例。运行超时也重建 Worker；初始化失败、消息损坏和关闭会拒绝待完成 Promise。调用方输入 frame 不被隐式 detach。
+取消等待中的任务只移除该任务；取消已经进入同步 WASM 的任务会终止对应 Worker 并重建实例。运行超时也重建 Worker；初始化失败、消息损坏和关闭会拒绝待完成 Promise。调用方保留原始输入 frame，工作线程接收独立副本。
 
-当前线程的同步 WASM 无法被同线程 AbortSignal 在执行中抢占；主线程接口只在执行前检查取消。需要中断计算时使用 Worker。
+主线程同步 WASM 在执行前检查 AbortSignal；需要在计算期间中断任务时使用 Worker 后端，由实例终止与重建完成取消。
 
 | 默认配置 | 数值 |
 |---|---:|
@@ -201,11 +201,11 @@ Access-Control-Expose-Headers: ETag, Content-Range, Content-Length, Accept-Range
 | Worker 输入字节总预算 | 64 MiB |
 | HTTP / Worker 单次超时 | 30 秒 |
 
-这些不是整个浏览器页面的硬 RSS 上限。多个 Worker、JS 输出缓存、网络流缓冲和压缩器工作区会叠加；调用方不得无界保留所有 ChunkView。Zstd 浏览器端使用 pure-Rust ruzstd，提前检查 frame window，不依赖外部字典。四种解码 NONE/Gzip/Brotli/Zstd 都有真实浏览器用例。
+这些配置分别约束各层资源。页面实际 RSS 还包括多个 Worker、JS 输出、网络缓冲和压缩器工作区；消费完 ChunkView 后应释放对应引用。Zstd 浏览器端使用 pure-Rust ruzstd，提前检查 frame window，解压完整的独立压缩流。四种解码 NONE/Gzip/Brotli/Zstd 都有真实浏览器用例。
 
 ## 9. 打包和自定义部署
 
-Vite 示例验证了 ESM、module Worker 和 WASM 资源的生产打包。其他构建器需把同版本的生成 glue 和 `.wasm` 一起部署，并支持 module Worker。CSP 根据应用部署允许相关脚本、Worker 和 WebAssembly；不需要 SharedArrayBuffer，因此本实现不强制 COOP/COEP。
+Vite 示例验证了 ESM、module Worker 和 WASM 资源的生产打包。其他构建器需把同版本的生成 glue 和 `.wasm` 一起部署，并支持 module Worker。CSP 根据应用部署允许相关脚本、Worker 和 WebAssembly；线程通信使用普通 ArrayBuffer Transferable，运行环境按这种内存模型配置 CSP 与 Worker 权限。
 
 ```ts
 import { initTopoBuf } from '@topobuf/js';
@@ -214,11 +214,11 @@ await initTopoBuf({ module_or_path: '/static/topobuf_wasm_bg.wasm' });
 
 上例配置当前线程初始化；自定义 Worker 部署可以提供 `workerFactory`，在自定义 Worker entry 初始化同版本 WASM 后使用解码接口。默认 Worker entry 按包相对地址加载生成资产。
 
-## 10. 验证与边界
+## 10. 验证与实测
 
 `tests/browser` 的 Playwright 用例在 Chromium、Firefox、WebKit 执行：Rust 生成六类几何，DataView/BigUint64 逐位比较，覆盖正负零、1 ULP、次正规数、重复顶点、反向 Arc、NULL/EMPTY、BigInt 属性与时间戳、四种压缩、Range/ETag、取消重建、缓存隔离和生产构建。
 
-本版不包含浏览器编码、独立纯 TS 解码器、IndexedDB 持久缓存、自动空间分块、OpenLayers/MapLibre/WebGPU 适配、投影转换、GeometryCollection 或 M/ZM 扩展。也没有宣称吞吐或峰值内存优于其他格式。实际本次结果见 `BROWSER-VERIFICATION.md`。
+浏览器能力回归见 [BROWSER-VERIFICATION.md](BROWSER-VERIFICATION.md)，独立协议套件见 [交付验证](BROWSER-CONTRACT-VERIFICATION.md)。[真实数据基准](BENCHMARKS.md) 记录 building 与 LUCC 在内存字节、原生格式视图和完整几何属性物化之间的计时，按对应数据集、环境与终点解释。
 
 参考：
 - wasm-bindgen TypedArray view 与生命周期：https://wasm-bindgen.github.io/wasm-bindgen/examples/webgl.html

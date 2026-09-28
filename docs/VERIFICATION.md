@@ -1,48 +1,58 @@
-> 当前浏览器运行时版本为0.2.2，本轮记录见 [BROWSER-VERIFICATION.md](BROWSER-VERIFICATION.md)。下文保留0.2.1修复阶段的历史验证结果。
+# 验证总览
 
-# TopoBuf 0.2.1 修复验证
+当前文档对应 TopoBuf 0.2.2 / wire 0.2。验证资料按功能回归、浏览器执行批次、真实数据基准组织；各项计数与结果归属其链接的原始执行记录。
 
-日期：2026-09-28。实际执行位置：`/Users/zhang/code/topobuf`，连接的 macOS Apple Silicon 主机，Rust 1.92 工具链。此次修复保留 FLOAT64_BITS 坐标契约，wire version 为 0.2。
+## 1. 验证体系
 
-## 实际执行结果
+| 验证层 | 覆盖内容 | 资料 |
+|---|---|---|
+| 坐标与数据保真 | Float64 位模式、六类几何、Schema、属性、CRS、NULL/EMPTY | [测试与复现](TESTING.md) |
+| 数据库与增量执行 | Domain、空表、源 SRID、游标、Spool、预算及增量输出 | [0.2.1 能力记录](REPAIRS-0.2.1.md) |
+| 浏览器运行时 | TS/WASM、三引擎、四种压缩、Range、Worker、Buffer 生命周期 | [浏览器验证](BROWSER-VERIFICATION.md) |
+| 独立协议验证 | 原生 HTTP 服务、真实构建产物、版本检查和异常输入 | [协议验证](BROWSER-CONTRACT-VERIFICATION.md) |
+| 真实数据指标 | building / LUCC 体积、读取、导出、内存与内部占用 | [基准总览](BENCHMARKS.md) |
 
-| 检查 | 结果 |
-|---|---|
-| cargo fmt --all -- --check | 通过 |
-| cargo clippy --workspace --all-targets -- -D warnings | 通过 |
-| cargo test --workspace | 102 项通过；5 项数据库测试默认 ignored |
-| 独立临时 PostGIS 数据库 | 5 项显式执行并通过，不计入上面的102项 |
-| cargo build --release --workspace --locked | 通过，CLI版本0.2.1 |
-| 原有 CLI smoke | 40 项通过 |
-| 新增 CLI 修复场景 | 28 次命令验证通过，含预期失败路径 |
-| Python 独立 WKB/EWKB 输入 | 64 组精确字节往返通过 |
-| 有损控制拒绝 | scale、grid-size 两项均拒绝 |
+## 2. 功能与浏览器执行记录
 
-## 验证内容
+| 执行记录 | 结果 | 来源 |
+|---|---|---|
+| 0.2.2 Rust workspace | 108 项通过 | [Rust 日志](verification/browser-v022-rust.log) |
+| 0.2.2 浏览器能力回归批次 | Chromium / Firefox / WebKit 各 31 项，共 93 项通过 | [该批次汇总](verification/browser-v022-summary.json) |
+| 0.2.2 浏览器交付主套件批次 | 87 项通过，包含开发与生产演示 | [交付记录](verification/browser-v022-completion.json) |
+| 0.2.2 独立 HTTP 协议套件 | 39 项通过 | [协议日志](verification/browser-v022-contract.log) |
+| CLI smoke / 修复场景 | 40 / 28 次调用验证通过 | [CLI 日志](verification/browser-v022-cli.log) |
+| Python 独立 WKB/EWKB | 64 组逐字节往返通过 | [交付记录](verification/browser-v022-completion.json) |
+| Native / WASM / TypeScript / Vite | 格式、静态检查及构建通过 | [构建日志](verification/browser-v022-build.log) |
 
-新增11个Rust修复回归覆盖显式Schema与Metadata、时间戳/Float32/全NULL列、空XYZ和WKT、普通JSON与TopoJSON的完整上下文、精度舍入拒绝、Point+Arc预算、自适应拆批、增量读取及回调取消。既有坐标正负零、1 ULP、随机有限位模式、重复顶点等测试仍通过。
+93 项与 87 项分别对应保留的两个执行批次，按各自套件和原始日志阅读。数据库验证归属下一节的独立数据库批次；结果汇总以实际执行为计数依据。
 
-数据库使用本次专门创建的独立实例和新测试数据库，验证两层NUMERIC Domain、空/全NULL PointZ表、自定义本地SRID910001到EPSG4326映射，并重新执行原有游标与坐标字节回归。数据库实例已停止、目录已删除，未连接用户业务数据库。
+浏览器测试检查 Float64 位模式、BigInt、NULL/EMPTY、反向 Arc、独立 TypedArray、memory.grow 后结果有效性、缓存隔离、Range/ETag、取消与恢复、队列与字节预算，以及构建后资产的真实加载与绘制。环境为同一 macOS 主机上的三个浏览器引擎。
 
-CLI修复回归实际比较普通GeoJSON和GeoJSON NDJSON的元数据；检查Context头往返、空XYZ拓扑、失败时保留原输出、自定义SRID、显式EPSG赋值及有限物化预算下的逐块输出。
+## 3. 真实数据基准
 
-## 日志
+测试日期：2026-09-28。设备：Apple M4 / 16 GiB / macOS 15.6.1。速度使用 Chromium 145.0.7632.6，Node 测量独立记录。
 
-完整机器可读结果：[repairs-v021-summary.json](verification/repairs-v021-summary.json)。
+| 数据集 | 要素 | 坐标位置 | TopoBuf 原始编码 MiB | Brotli MiB | 原始编码完整还原 ms |
+|---|---:|---:|---:|---:|---:|
+| building，XYZ | 251,014 | 1,534,849 | 38.78 | 15.61 | 140.3 |
+| LUCC，XY | 9,384 | 4,345,620 | 64.08 | 40.35 | 147.0 |
 
-- [格式、Clippy与完整Rust测试](verification/repairs-v021-quality.log)
-- [真实PostGIS测试](verification/repairs-v021-postgis.log)
-- [原有CLI用例](verification/repairs-v021-smoke.log)
-- [新增CLI用例](verification/repairs-v021-repairs.log)
-- [独立字节往返](verification/repairs-v021-lossless.log)
-- [Release构建](verification/repairs-v021-release.log)
+读取从内存字节开始，以全部几何数组和属性对象就绪为终点；2 次预热、7 次正式测量取中位数。导出使用 3 次独立进程的中位数，记录输入解析、编码、写出与进程峰值 RSS。
 
-修复前源码备份位于 `/tmp/topobuf-fixes-5vfdccnb/before.tar.gz`；这是本机临时备份，不是持久版本仓库。源码未提交、推送或发布。
+对比格式包括 GeoJSON、严格序列保真的 TopoJSON、带/无空间索引的 FlatGeobuf、原生几何列 GeoArrow IPC 与四种 TopoBuf 压缩模式。两份数据的 GeoArrow 完整还原分别为 62.3 ms、70.5 ms。统一 gzip-6 对照和独立块压缩分别记录，按全量传输与分段访问目标解释。
 
-## 边界
+LUCC 内部占用按实际字段字节核对：坐标 65,615,040 字节，占 TopoBuf 文件的 97.646%；属性、位图及字典合计 423,560 字节。19 个 Chunk 中有 26,175 条共享 Arc，坐标位置净减少 244,680 个（5.63%）。building 的当前分块中共享 Arc 为 0，额外 1,761 个存储坐标来自拆分端点。
 
-本轮没有重新测量编码吞吐、峰值RSS或跨格式压缩率，不沿用旧版本数字作为新版本性能结果。写出前增加解码验证会产生额外工作量，换取预算与结构的一致性。
+详细表格、第三方表示规则与指纹见 [building 报告](benchmarks/BUILDING-2026-09-28.md)、[LUCC 报告](benchmarks/LUCC-2026-09-28.md)；对应 JSON 证据集中在 [基准资料目录](benchmarks/README.md)。
 
-逐块输出仍保留索引、Metadata和当前Chunk，预算不是硬性RSS限额。TopoJSON需要全局物化；PostGIS输入仍为两遍Spool。GeometryCollection、M/ZM、TS/WASM、HTTP、RTree及专用无损压缩优化仍属后续范围。
+## 4. 0.2.1 修复阶段验证
 
-历史坐标无损验证保留在 [0.2.0记录](history/VERIFICATION-0.2.0.md)，具体问题闭环见 [修复记录](REPAIRS-0.2.1.md)。
+该阶段使用 Rust 1.92 与独立临时 PostGIS 实例，完成 102 项 Rust 测试、5 项显式执行的数据库测试、40 项 CLI smoke、28 次修复场景调用和 64 组 Python 独立字节往返。
+
+数据库用例覆盖两层 NUMERIC Domain、空/全 NULL PointZ 表、本地 SRID=910001 与 EPSG=4326 的映射、游标和坐标字节往返。实例在回环环境运行，结束后完成清理。
+
+[机器可读汇总](verification/repairs-v021-summary.json) · [Rust 与 Clippy](verification/repairs-v021-quality.log) · [PostGIS](verification/repairs-v021-postgis.log) · [CLI smoke](verification/repairs-v021-smoke.log) · [修复用例](verification/repairs-v021-repairs.log) · [独立字节往返](verification/repairs-v021-lossless.log)
+
+## 5. 资料维护
+
+功能、性能与内部字节占用使用各自的统计口径；所有性能结论绑定数据集、实现版本、硬件与参数。既有原始运行日志和历史格式记录作为溯源资料保留。当前导航、能力说明和真实数据结论通过本文与 [文档目录](README.md) 统一访问。

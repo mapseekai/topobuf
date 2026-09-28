@@ -1,0 +1,19 @@
+{
+  "name": "tools",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "apache-arrow": "21.2.0",
+    "esbuild": "0.28.2",
+    "flatgeobuf": "4.5.0",
+    "topojson-client": "3.1.0",
+    "topojson-server": "3.0.1"
+  }
+}

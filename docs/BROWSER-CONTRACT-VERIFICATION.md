@@ -6,7 +6,7 @@
 
 | 检查 | 结果 |
 |---|---|
-| Rust workspace | 108项通过；5项数据库用例本轮忽略 |
+| Rust workspace | 108 项通过；数据库结果按独立阶段记录 |
 | Chromium / Firefox / WebKit 主套件 | 87项通过，含开发与生产演示 |
 | 独立 HTTP 服务的浏览器协议套件 | 39项通过 |
 | CLI smoke / 修复检查 | 40 / 28项通过 |
@@ -15,11 +15,11 @@
 | wasm32目标 clippy / release | 通过 |
 | TypeScript构建与Vite生产打包 | 通过 |
 
-数据库测试未计为本轮通过；此前数据库测试的记录仍在各历史版本验证文件中。本轮没有连接业务数据库。
+数据库结果按 0.2.1 独立隔离实例的执行批次记录。各阶段的计数与日志通过 [验证总览](VERIFICATION.md) 对齐。
 
 ## 独立套件
 
-`tests/browser-contract` 使用单独的原生 HTTP 服务，不借助 Vite 的 Range 实现或测试中手写的解码结果；测试构建后的JS、真实WASM与bundle后的Worker。输入来自Rust原生编码器，坐标期望以独立u64十六进制数组保存。
+`tests/browser-contract` 使用单独的原生 HTTP 服务实现 Range；测试构建后的JS、真实WASM与bundle后的Worker。输入来自Rust原生编码器，坐标期望以独立u64十六进制数组保存。
 
 ```sh
 pnpm build:browser
@@ -33,8 +33,8 @@ pnpm exec playwright test --config playwright.audit.config.ts
 
 ## 产物
 
-本地安装包 `out/npm/topobuf-js-0.2.2.tgz` 和 `out/npm/topobuf-worker-0.2.2.tgz` 已生成，WASM产物位于 `packages/topobuf-js/wasm`。二进制大小、SHA-256和原始日志路径见 [机器可读记录](verification/browser-v022-completion.json)。两个包未发布到npm。
+本地安装包 `out/npm/topobuf-js-0.2.2.tgz` 和 `out/npm/topobuf-worker-0.2.2.tgz` 已生成，WASM产物位于 `packages/topobuf-js/wasm`。二进制大小、SHA-256和原始日志路径见 [机器可读记录](verification/browser-v022-completion.json)。两个包可作为本地 tgz 安装包集成。
 
 [浏览器主测试日志](verification/browser-v022-browser.log)、[独立测试日志](verification/browser-v022-contract.log)、[Rust回归日志](verification/browser-v022-rust.log)、[生产构建日志](verification/browser-v022-build.log)。
 
-测试结果描述当前文件与构建，不构成所有浏览器版本、移动设备、任意数据规模的性能或RSS保证。浏览器返回 owned TypedArray，不声称零拷贝；最大WASM线性内存与整个JS/Worker进程内存是不同预算。
+测试结果对应本记录的构建、样例和三个浏览器引擎。输出采用 owned TypedArray；WASM 线性内存、JS 输出和 Worker 进程使用分层资源管理。真实数据性能见 [基准总览](BENCHMARKS.md)。

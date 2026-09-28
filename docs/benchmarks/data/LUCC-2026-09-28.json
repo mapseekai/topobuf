@@ -1,0 +1,514 @@
+{
+  "date": "2026-09-28",
+  "input": {
+    "source": "/Users/zhang/Desktop/测试数据/lucc.geojson",
+    "bytes": 133151432,
+    "features": 9384,
+    "vertices": 4345620,
+    "max_feature_vertices": 137137,
+    "polygons": 9384,
+    "rings": 91024,
+    "dimensions": 2,
+    "property_fields": [
+      "osm_id",
+      "osm_way_id",
+      "name",
+      "type",
+      "aeroway",
+      "amenity",
+      "admin_leve",
+      "barrier",
+      "boundary",
+      "building",
+      "craft",
+      "geological",
+      "historic",
+      "land_area",
+      "landuse",
+      "leisure",
+      "man_made",
+      "military",
+      "natural",
+      "office",
+      "place",
+      "shop",
+      "sport",
+      "tourism",
+      "other_tags"
+    ],
+    "source_crs": {
+      "type": "name",
+      "properties": {
+        "name": "urn:ogc:def:crs:OGC:1.3:CRS84"
+      }
+    },
+    "sha256": "f8ae5a5c38463f1b5f21f6f36b553146fb96ad77f0e7c516032515d74e151fa1",
+    "nonnull_counts": {
+      "osm_id": 9384,
+      "osm_way_id": 0,
+      "name": 0,
+      "type": 9384,
+      "aeroway": 0,
+      "amenity": 0,
+      "admin_leve": 0,
+      "barrier": 0,
+      "boundary": 0,
+      "building": 0,
+      "craft": 0,
+      "geological": 0,
+      "historic": 0,
+      "land_area": 0,
+      "landuse": 0,
+      "leisure": 0,
+      "man_made": 0,
+      "military": 0,
+      "natural": 0,
+      "office": 0,
+      "place": 0,
+      "shop": 0,
+      "sport": 0,
+      "tourism": 0,
+      "other_tags": 9384
+    }
+  },
+  "version": "0.2.2",
+  "commit": "e0d212ddbb02efad629de4424fd5ae1a404ad8db",
+  "canonical_sha256": "789a5b682cad86d69a18c44ea390049af9a6e40e10e239e2dc28b6b7eafa2e8c",
+  "formats": [
+    {
+      "format": "geojson",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/lucc.geojson",
+      "bytes": 114958076,
+      "gzip6_bytes": 35283564,
+      "MiB": 109.63256454467773,
+      "gzip6_MiB": 33.64902877807617,
+      "browser_view_ms": 344.2999997138977,
+      "browser_full_ms": 344.2999997138977,
+      "node_read_ms": 10.933209000000005,
+      "node_full_ms": 508.0922919999998,
+      "node_peak_rss_MiB": 1048.421875,
+      "encode_ms": 1433.2229578867555,
+      "encode_peak_rss_MiB": 1223.59375,
+      "bit_exact": true
+    },
+    {
+      "format": "topojson",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/lucc.topojson",
+      "bytes": 106244438,
+      "gzip6_bytes": 32021294,
+      "MiB": 101.32259178161621,
+      "gzip6_MiB": 30.537885665893555,
+      "browser_view_ms": 332.40000009536743,
+      "browser_full_ms": 359.80000019073486,
+      "node_read_ms": 10.87741699999998,
+      "node_full_ms": 500.56766699999935,
+      "node_peak_rss_MiB": 1061.921875,
+      "encode_ms": 2032.7095836400986,
+      "encode_peak_rss_MiB": 1213.90625,
+      "bit_exact": false
+    },
+    {
+      "format": "flatgeobuf",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/flatgeobuf.fgb",
+      "bytes": 74189696,
+      "gzip6_bytes": 52531277,
+      "MiB": 70.7528076171875,
+      "gzip6_MiB": 50.09772968292236,
+      "browser_view_ms": 1.700000286102295,
+      "browser_full_ms": 87.10000038146973,
+      "node_read_ms": 8.252125000000007,
+      "node_full_ms": 204.547459,
+      "node_peak_rss_MiB": 506.171875,
+      "encode_ms": 2885.14595804736,
+      "encode_peak_rss_MiB": 245.1875,
+      "bit_exact": true
+    },
+    {
+      "format": "flatgeobuf-noindex",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/flatgeobuf-noindex.fgb",
+      "bytes": 73789216,
+      "gzip6_bytes": 53156557,
+      "MiB": 70.37088012695312,
+      "gzip6_MiB": 50.69404315948486,
+      "browser_view_ms": 1.6999998092651367,
+      "browser_full_ms": 85.30000019073486,
+      "node_read_ms": 7.356625000000008,
+      "node_full_ms": 211.20841700000005,
+      "node_peak_rss_MiB": 512.1875,
+      "encode_ms": 2841.3120419718325,
+      "encode_peak_rss_MiB": 172.875,
+      "bit_exact": true
+    },
+    {
+      "format": "geoarrow",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/geoarrow.arrow",
+      "bytes": 73509586,
+      "gzip6_bytes": 52345303,
+      "MiB": 70.10420417785645,
+      "gzip6_MiB": 49.92037105560303,
+      "browser_view_ms": 0.3000001907348633,
+      "browser_full_ms": 70.5,
+      "node_read_ms": 7.625082999999989,
+      "node_full_ms": 137.30766699999992,
+      "node_peak_rss_MiB": 507.828125,
+      "encode_ms": 2902.7514583431184,
+      "encode_peak_rss_MiB": 331.0625,
+      "bit_exact": true
+    },
+    {
+      "format": "geoarrow-zstd",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/geoarrow-zstd.arrow",
+      "bytes": 60743754,
+      "gzip6_bytes": 60392398,
+      "MiB": 57.929758071899414,
+      "gzip6_MiB": 57.59467887878418,
+      "browser_view_ms": null,
+      "browser_full_ms": null,
+      "node_read_ms": null,
+      "node_full_ms": null,
+      "node_peak_rss_MiB": null,
+      "encode_ms": 2934.3752921558917,
+      "encode_peak_rss_MiB": 348.90625,
+      "bit_exact": true
+    },
+    {
+      "format": "topobuf-none",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/topobuf-none.topobuf",
+      "bytes": 67197094,
+      "gzip6_bytes": 50240534,
+      "MiB": 64.08414268493652,
+      "gzip6_MiB": 47.91310691833496,
+      "browser_view_ms": 95.19999980926514,
+      "browser_full_ms": 147,
+      "node_read_ms": 6.365458000000004,
+      "node_full_ms": 298.4237499999999,
+      "node_peak_rss_MiB": 810.546875,
+      "encode_ms": 1372.0599999651313,
+      "encode_peak_rss_MiB": 1184.5,
+      "bit_exact": true
+    },
+    {
+      "format": "topobuf-zstd",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/topobuf-zstd.topobuf",
+      "bytes": 55492626,
+      "gzip6_bytes": 55404754,
+      "MiB": 52.921892166137695,
+      "gzip6_MiB": 52.838090896606445,
+      "browser_view_ms": 373.80000019073486,
+      "browser_full_ms": 430.80000019073486,
+      "node_read_ms": 16.440583000000004,
+      "node_full_ms": 633.734625,
+      "node_peak_rss_MiB": 782.015625,
+      "encode_ms": 1598.4458746388555,
+      "encode_peak_rss_MiB": 1193.203125,
+      "bit_exact": true
+    },
+    {
+      "format": "topobuf-gzip",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/topobuf-gzip.topobuf",
+      "bytes": 50202153,
+      "gzip6_bytes": 50084802,
+      "MiB": 47.87650394439697,
+      "gzip6_MiB": 47.76458930969238,
+      "browser_view_ms": 340.1000003814697,
+      "browser_full_ms": 400.6000003814697,
+      "node_read_ms": 13.101250000000007,
+      "node_full_ms": 525.04225,
+      "node_peak_rss_MiB": 873.234375,
+      "encode_ms": 3130.2267499268055,
+      "encode_peak_rss_MiB": 1183.34375,
+      "bit_exact": true
+    },
+    {
+      "format": "topobuf-brotli",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/topobuf-brotli.topobuf",
+      "bytes": 42305148,
+      "gzip6_bytes": 42273340,
+      "MiB": 40.345333099365234,
+      "gzip6_MiB": 40.314998626708984,
+      "browser_view_ms": 390.7000002861023,
+      "browser_full_ms": 450.09999990463257,
+      "node_read_ms": 8.595958999999993,
+      "node_full_ms": 654.3129579999995,
+      "node_peak_rss_MiB": 730.765625,
+      "encode_ms": 3590.3997910209,
+      "encode_peak_rss_MiB": 1236.0,
+      "bit_exact": true
+    },
+    {
+      "format": "topojson-exact",
+      "file": "/Users/zhang/code/topobuf/out/benchmark-lucc/topojson-exact.topojson",
+      "bytes": 106663637,
+      "gzip6_bytes": 32062837,
+      "MiB": 101.7223711013794,
+      "gzip6_MiB": 30.57750415802002,
+      "browser_view_ms": 329.40000009536743,
+      "browser_full_ms": 358.19999980926514,
+      "node_read_ms": 10.115499999999997,
+      "node_full_ms": 461.0930000000003,
+      "node_peak_rss_MiB": 1064.15625,
+      "encode_ms": 2750.450167339295,
+      "encode_peak_rss_MiB": 1753.09375,
+      "bit_exact": true
+    }
+  ],
+  "topobuf_parts": {
+    "file_bytes": 67197094,
+    "categories": {
+      "file_header": 16,
+      "dataset_metadata": 388,
+      "chunk_index": 1039,
+      "file_footer": 24,
+      "chunk_frame_headers": 608,
+      "protobuf_structure": 29612,
+      "dictionary_utf8": 136875,
+      "arc_offsets": 501245,
+      "coordinates": 65615040,
+      "geometry_offsets": 216083,
+      "arc_references": 409479,
+      "property_bitmaps": 25982,
+      "property_values": 260703
+    },
+    "topology": {
+      "arcs": 168514,
+      "stored_arc_vertices": 4100940,
+      "arc_references": 194689,
+      "shared_arcs": 26175,
+      "extra_reuses": 26175,
+      "chunks": 19
+    },
+    "chunks": [
+      {
+        "position": 0,
+        "frame_bytes": 3754113,
+        "arcs": 13908,
+        "references": 16524,
+        "shared_arcs": 2616
+      },
+      {
+        "position": 1,
+        "frame_bytes": 3772247,
+        "arcs": 9545,
+        "references": 11413,
+        "shared_arcs": 1868
+      },
+      {
+        "position": 2,
+        "frame_bytes": 3837235,
+        "arcs": 9116,
+        "references": 10659,
+        "shared_arcs": 1543
+      },
+      {
+        "position": 3,
+        "frame_bytes": 3800181,
+        "arcs": 8987,
+        "references": 10418,
+        "shared_arcs": 1431
+      },
+      {
+        "position": 4,
+        "frame_bytes": 3773315,
+        "arcs": 8833,
+        "references": 10584,
+        "shared_arcs": 1751
+      },
+      {
+        "position": 5,
+        "frame_bytes": 3761015,
+        "arcs": 8638,
+        "references": 10195,
+        "shared_arcs": 1557
+      },
+      {
+        "position": 6,
+        "frame_bytes": 3783589,
+        "arcs": 9049,
+        "references": 10989,
+        "shared_arcs": 1940
+      },
+      {
+        "position": 7,
+        "frame_bytes": 3801559,
+        "arcs": 8972,
+        "references": 10651,
+        "shared_arcs": 1679
+      },
+      {
+        "position": 8,
+        "frame_bytes": 3866521,
+        "arcs": 8483,
+        "references": 9777,
+        "shared_arcs": 1294
+      },
+      {
+        "position": 9,
+        "frame_bytes": 3791296,
+        "arcs": 8750,
+        "references": 9999,
+        "shared_arcs": 1249
+      },
+      {
+        "position": 10,
+        "frame_bytes": 3627639,
+        "arcs": 9034,
+        "references": 10243,
+        "shared_arcs": 1209
+      },
+      {
+        "position": 11,
+        "frame_bytes": 3836925,
+        "arcs": 9433,
+        "references": 10751,
+        "shared_arcs": 1318
+      },
+      {
+        "position": 12,
+        "frame_bytes": 3853147,
+        "arcs": 8573,
+        "references": 9756,
+        "shared_arcs": 1183
+      },
+      {
+        "position": 13,
+        "frame_bytes": 3819462,
+        "arcs": 9720,
+        "references": 11481,
+        "shared_arcs": 1761
+      },
+      {
+        "position": 14,
+        "frame_bytes": 2068753,
+        "arcs": 4848,
+        "references": 5574,
+        "shared_arcs": 726
+      },
+      {
+        "position": 15,
+        "frame_bytes": 2127544,
+        "arcs": 4544,
+        "references": 4562,
+        "shared_arcs": 18
+      },
+      {
+        "position": 16,
+        "frame_bytes": 3459877,
+        "arcs": 8255,
+        "references": 8789,
+        "shared_arcs": 534
+      },
+      {
+        "position": 17,
+        "frame_bytes": 3912413,
+        "arcs": 11159,
+        "references": 12654,
+        "shared_arcs": 1495
+      },
+      {
+        "position": 18,
+        "frame_bytes": 2548796,
+        "arcs": 8667,
+        "references": 9670,
+        "shared_arcs": 1003
+      }
+    ],
+    "definition": "Exact serialized bytes before chunk compression. Nested field tags and message lengths are charged to protobuf_structure."
+  },
+  "other_parts": [
+    {
+      "format": "geojson",
+      "bytes": 114958076,
+      "parts": {
+        "coordinates_json": 107884769,
+        "properties_json": 6294348,
+        "references_json": 0,
+        "other_json": 778959
+      }
+    },
+    {
+      "format": "topojson",
+      "bytes": 106244438,
+      "parts": {
+        "coordinates_json": 97696543,
+        "properties_json": 6294348,
+        "references_json": 1821737,
+        "other_json": 431810
+      }
+    },
+    {
+      "format": "topojson-exact",
+      "bytes": 106663637,
+      "parts": {
+        "coordinates_json": 97932078,
+        "properties_json": 6294348,
+        "references_json": 2004456,
+        "other_json": 432755
+      }
+    },
+    {
+      "format": "flatgeobuf",
+      "bytes": 74189696,
+      "parts": {
+        "coordinate_values": 69529920,
+        "geometry_offsets": 364096,
+        "property_blob": 2737812,
+        "header": 1440,
+        "spatial_index": 400480,
+        "flatbuffer_structure": 1155948
+      }
+    },
+    {
+      "format": "flatgeobuf-noindex",
+      "bytes": 73789216,
+      "parts": {
+        "coordinate_values": 69529920,
+        "geometry_offsets": 364096,
+        "property_blob": 2737812,
+        "header": 1440,
+        "spatial_index": 0,
+        "flatbuffer_structure": 1155948
+      }
+    },
+    {
+      "format": "geoarrow",
+      "bytes": 73509586,
+      "parts": {
+        "coordinate_values": 69529920,
+        "geometry_offsets": 439180,
+        "geometry_validity": 0,
+        "property_values": 2568900,
+        "property_offsets": 938500,
+        "property_validity": 25806,
+        "ipc_metadata_and_padding": 7280
+      }
+    }
+  ],
+  "topojson_diagnosis": {
+    "features": 9384,
+    "arcs": 201634,
+    "changed": 2411,
+    "rotatedOnly": 2411,
+    "contentChanged": 0,
+    "structureChanged": 0,
+    "attributesChanged": 0
+  },
+  "environment": {
+    "cpu": "Apple M4",
+    "ram_GiB": 16,
+    "os": "macOS 15.6.1",
+    "node": "22.23.1",
+    "chromium": "145.0.7632.6",
+    "gdal": "3.12.2"
+  },
+  "method": {
+    "warmups": 2,
+    "read_repeats": 7,
+    "encode_repeats": 3,
+    "geoarrow": "native multipolygon XY float64 Arrow IPC FILE, batch size 10000",
+    "coordinate_policy": "No quantization, reprojection, simplification or precision reduction",
+    "topobuf_input_coordinate_limit": 8000000,
+    "topobuf_chunk_coordinates": 250000,
+    "compressed_arrow_read_timing": null,
+    "original_unchanged": true
+  }
+}

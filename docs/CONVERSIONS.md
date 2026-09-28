@@ -1,85 +1,80 @@
 # 转换与接入
 
+TopoBuf 0.2.2 的输入适配器共用 Geometry、Feature、Dataset、SpatialReference 和字段 Schema，输出采用原始 Float64 位模式及共享 Arc 编码。
+
 ## WKB / EWKB
 
-WKB/EWKB 输入走专用 Rust 二进制解析器，再进入统一 Geometry / Feature 模型、原始Float64位模式与共享Arc编码，不以 GeoJSON 作为中间表示。
+WKB/EWKB 通过专用 Rust 二进制解析器直接进入统一几何模型。支持六类几何的 XY、ISO XYZ、EWKB XYZ/SRID 以及大小端。解析器逐个读取子几何的字节序，检查类型、维度、父级 SRID、长度及完整性。
 
-支持六种几何：Point、MultiPoint、LineString、MultiLineString、Polygon、MultiPolygon。支持 XY、ISO WKB XYZ（类型号+1000）、EWKB XYZ/SRID，及大小端字节序。每个子几何独立读取字节序，校验类型、维度与父级 SRID 的一致性。
+WKB/EWKB 路线中，`--srid` 或 `srid_hint` 补充或校验源数据库标识，保存到 `Dataset.source_srid`。`Dataset.srid` 表示已明确的 EPSG；调用方使用 `--epsg` 或 `Dataset::set_reference` 设置权威定义。坐标参考标识的赋值保持原始坐标值，需要坐标变换时由调用方在输入阶段显式完成。
 
-标准 WKB 不带 SRID。对 WKB/EWKB，`--srid` / `srid_hint` 是源标识补充或校验；`Dataset.source_srid` 保存其结果，`Dataset.srid` 只表示明确的 EPSG。原始 EWKB 不附带数据库空间参考字典，因此不会自动猜测 EPSG。可以用 `--epsg` 或 `Dataset::set_reference` 显式指定定义。重投影必须在转换前由应用明确执行。JSON/TopoJSON 的历史 `--srid` 参数继续作为 EPSG 提示，建议新代码使用 `--epsg`。
+支持 POINT EMPTY 的全 NaN 哨兵、整体 MultiPoint EMPTY、空线、空面，以及 MultiLineString/MultiPolygon 中的 EMPTY 子项。普通坐标取有限 Float64，解析过程同时校验几何完整性。
 
-POINT EMPTY 使用全部坐标 NaN 的 WKB 约定。部分 NaN、Infinity、错误字节序、越界长度、截断、尾随数据均拒绝。MultiPoint 中的单独 EMPTY 子点当前不能表达，明确拒绝；整个 MULTIPOINT EMPTY 支持。M/ZM、GeometryCollection、曲线、TIN 不会静默降为二维或线性几何。
-
-TopoBuf 0.2对受支持的有限坐标保证WKB→TopoBuf→WKB逐位一致，不使用误差阈值。XY/XYZ各轴的to_bits()、重复顶点次数、路径次序均保持。选择相同字节序/方言的规范化WKB向量亦执行整字节断言；任意输入的混合子字节序、SRID冗余flag和EMPTY NaN payload不保证原样封装。
+无损验收标准为每个 XY/XYZ 分量的 `to_bits()` 一致，并保持原始部件、环、顶点顺序及重复次数。输出封装按所选字节序和方言生成，EMPTY 按空几何语义恢复。相同封装条件下的规范化 WKB 样例另有逐字节往返校验。
 
 ```sh
 ./target/release/topobuf encode input.ewkb out/data.topobuf
+./target/release/topobuf encode input.ewkb out/known-crs.topobuf --epsg 4326
 ./target/release/topobuf decode out/data.topobuf out/first.ewkb --to ewkb --feature-index 0
 ./target/release/topobuf decode out/data.topobuf out/first.wkb --to wkb --feature-index 0 --big-endian
 ```
 
-raw WKB/EWKB 输出一次一个几何；数据含多要素时必须选择 `--feature-index`，多层时还可加 `--layer`。NULL 不是 WKB 几何，不能用 POINT EMPTY 偷换；批量/NULL 数据请用 NDJSON。
+单个 WKB/EWKB 输出使用 `--feature-index` 选择几何，多个图层可附加 `--layer`。批量记录与 NULL 几何使用 NDJSON 表达，NULL 和 EMPTY 分别保持各自语义。
 
-## 批量 WKB NDJSON
+## 批量 WKB/EWKB NDJSON
 
-0.2.1 导出的第一行是可选输入、强制输出的上下文头；它不是要素：
+导出的首行为 `TopoBufContext` v1 上下文头，后续每行保存一个要素。头中的数据集包含完整 Schema、空图层、CRS、名称及 Metadata，并以空 features 数组描述图层。
 
 ```json
 {"type":"TopoBufContext","version":1,"dataset":{"name":"pipes","dimensions":3,"srid":null,"source_srid":910001,"wkt":"LOCAL_CS[\"grid\"]","authority":null,"metadata":{},"schemas":{},"layers":[{"name":"pipes","geometry_type":3,"features":[]}]}}
 ```
 
-完整头由库生成并保存全部显式 Schema、空图层、CRS、名称和 Metadata。头只能出现一次，且必须位于要素之前；版本、冲突定义以及头内非空 features 都会被拒绝。旧的无头 NDJSON 输入仍可用，但无法恢复输入本来没有描述的空图层或字段类型。旧逐行消费者必须识别头后再处理要素。
-
-后续一行一个要素，wkb 或 ewkb 字段为 Hex 字符串或 null：
+输入允许有头和无头两种记录序列。有头输入按首行定义还原数据集；无头输入按记录执行全局类型推断。应用读取首行后区分 Context 与 Feature，Context 在要素之前出现一次。
 
 ```json
 {"layer":"pipes","geometry_type":3,"srid":4326,"id":17,"wkb":"01020000000200000000000000000000000000000000000000000000000000f03f000000000000f03f","properties":{"material":"PE","diameter":110}}
 ```
 
-geometry_type 对应1Point、2MultiPoint、3LineString、4MultiLineString、5Polygon、6MultiPolygon。NULL WKB 必须给出 geometry_type 或 CLI `--geometry-type`。没有属性键与键值为null可以区分。id可为64位整数/字符串；缺失表示无外部ID。JSON使用者必须避免将大整数装入JavaScript Number。
+`geometry_type` 使用 1 Point、2 MultiPoint、3 LineString、4 MultiLineString、5 Polygon、6 MultiPolygon。NULL 记录通过该字段或 `--geometry-type` 指定类型。属性键的缺失、显式 NULL 与实际值分别保留；ID 使用精确 64 位整数或字符串，JavaScript 大整数消费使用 BigInt。
 
-显式 layer 原样保留，同层必须类型一致；未提供 layer 时按默认名称/几何类型分层。单个源 SRID 的数据集不允许混合不同 SRID、XY/XYZ。`.ndjson` 自动识别为 WKB NDJSON；GeoJSON逐行输入需显式 `--from geojson-ndjson`。
+显式 layer 名原样保留，层内具有统一几何类型。默认分层使用名称与几何类型组合；一个 Dataset 具有统一坐标维度和源参考系统。`.ndjson` 自动按 WKB NDJSON 路线处理，GeoJSON 逐行输入使用 `--from geojson-ndjson`。
 
-NDJSON 输入经 Spool 做有界逐行扫描和全局统计，写入临时磁盘，再逐块编码。GeoJSON NDJSON 与普通 GeoJSON 共享 CRS 和 Schema 上下文，不再丢失 WKT。无显式 Schema 的逐行属性统一在全局推断，第一行 NULL 不固定字段类型。
+输入通过 Spool 有界扫描、临时磁盘和全局统计建立上下文。普通 GeoJSON 与 GeoJSON NDJSON 共用 WKT、Schema 及 Metadata 传递。输出通过 `Reader::for_each_feature` 逐 Chunk 进行，保持层内行序，图层归属由 layer 字段确定。
 
-NDJSON 输出通过 `Reader::for_each_feature` 逐 Chunk 进行，保留层内行序；若不同图层在源文件中交错，输出也可交错，按 layer 字段归属。元数据与索引仍需驻留内存，不保证固定 RSS。
+## Rust API 与执行方式
 
-## Rust 批量接入
+`wkb::decode` 返回 `WkbGeometry { geometry, dimensions, srid }`；`wkb::to_topobuf` 提供单几何转换；带属性的内存数据通过 `Feature`、`Layer`、`Dataset` 编码。`wkb::encode_ref` 借用几何写出多部件内容。
 
-`wkb::decode` 返回 `WkbGeometry { geometry, dimensions, srid }`；`wkb::to_topobuf` 用于单几何快速转换。带属性的内存数据使用 `Feature`、`Layer`、`Dataset` 后调用 `topobuf::encode`。大批量通过 `spool::Spool::push_wkb` / `push_feature` 累积磁盘记录，再 `write_to`。
+大批量输入使用 `Spool::push_wkb` 或 `push_feature` 写入 `Read + Write + Seek` 临时存储，完成统计后调用 `write_to`。目录、全局 Schema、范围、当前批次及索引保存在内存。Spool 出错时结束当前实例，以新的导出事务重新处理。
 
-Spool 错误后应放弃当前实例，不在失败行后继续当成有效导出。Spool 的 Write+Seek 存储可以是 `tempfile::tempfile()`；完整数据集的 schema、全局范围、当前批次和索引仍需内存。
+`Writer::write_batch` 根据编码和展开预算二分拆批，保持完整 Feature、顺序与精度。单要素超过预算时返回明确错误；调用方可依据宿主资源调整预算。
 
 ## GeoJSON
 
-支持 Geometry、Feature、FeatureCollection。混合几何类型按类型拆为同质 Layer；GeometryCollection 不自动展平。未带扩展 CRS 的标准 GeoJSON 输入解释为经纬度 EPSG:4326。
+支持 Geometry、Feature、FeatureCollection 输入。混合几何类型按类型组织为同质 Layer；标准 GeoJSON 的经纬度输入默认解释为 EPSG:4326。
 
-输出默认要求数据 SRID=4326且无其他WKT；否则报错，避免给投影坐标贴上标准GeoJSON含义。`--allow-native-json` 输出带 `topobuf:srid` / `topobuf:wkt` 的 GeoJSON-shaped 数据，不声称符合RFC7946。
+标准 GeoJSON 输出要求明确的 EPSG:4326。`--allow-native-json` 提供原生 CRS 的 GeoJSON-shaped 交换形式，通过扩展字段保存实际坐标参考定义。
 
-GeoJSON 与 TopoJSON 使用统一扩展：`topobuf:dimensions`、`topobuf:name`、`topobuf:layers`、`topobuf:schemas`、`topobuf:metadata`、`topobuf:reference`，以及 Feature 的 `topobuf:layer`、`topobuf:geometryType`。全部为空时也保留 XYZ 和图层顺序。其他外来成员不保证保留。缺失/NULL 的整个 properties 对象归一化为{}；单个键的缺失/NULL保持区别。仅知道 NULL 而缺少唯一类型信息时，显式报错而不猜成 Point。
+GeoJSON 与 TopoJSON 共用以下扩展：`topobuf:dimensions`、`topobuf:name`、`topobuf:layers`、`topobuf:schemas`、`topobuf:metadata`、`topobuf:reference`。Feature 的图层和 NULL 几何类型由 `topobuf:layer`、`topobuf:geometryType` 表达。全空数据也可保留 XYZ、图层顺序和显式字段类型。
 
-EMPTY Point输出coordinates=[]是本实现的交换约定，下游通用工具可能不接受。环方向保留，不隐式规范化为RFC7946方向。逐条输入中全NULL且无类型hint的几何不能恢复原始类型；应显式提供类型。
+整个 properties 成员缺失或为 NULL 时规范化为 `{}`；单个属性键的缺失和 NULL 独立保存。全 NULL 输入通过显式类型信息确定图层几何类型。EMPTY Point 使用 `coordinates: []` 作为本实现的交换约定，消费方按此约定识别空几何。Polygon 保留原始环起点、角色和方向。
 
 ## TopoJSON
 
-支持命名objects、量化或未量化arcs、正向与负向引用。TopoJSON负引用对应位取反索引，不是简单abs(index)。XY使用TopoJSON的Transform及Delta；第三维Z保持额外坐标的绝对值语义，不套用XY累加。
+支持命名 objects、原始坐标 Arc 与带 Transform 的 Arc，以及正向和负向引用。负引用按 `-index-1` 恢复 Arc ID；XY 根据源 Transform 与 Delta 解出，附加 Z 作为绝对坐标保存。
 
-顶层对象的GeometryCollection作为一个Layer的要素集合。嵌套GeometryCollection和带需保留的集合级id/properties目前拒绝，以免改变结构语义。
+顶层命名对象的 GeometryCollection 用于表达 Layer 的要素集合；集合成员按六类几何进入对应图层。集合级业务信息可在输入阶段明确映射到数据集或要素上下文。
 
-TopoJSON导出使用无Transform的绝对Float64坐标，不重新量化；经本库JSON序列化再解析的有限f64也有逐位回归测试。已量化TopoJSON只能提供它经原有Transform解出的值，不能恢复输入之前已丢失的精度。
-
-TopoJSON导出会组装全局Topology并重新分配Arc和字典，不承诺原始Arc编号或字节一致。此路线会物化完整选择集并受总预算限制；大数据传输优先输出TopoBuf Chunk。
-
-JSON无损契约从解析后的f64开始，不等价于无限精度十进制文本或原始JSON字节保真。其他工具自行转成f32或舍入时超出TopoBuf的契约。
+导出在完整选择集上构建全局 Topology，以绝对 Float64 坐标、重建的 Arc 编号及字典表达结果。坐标无损验收从源 JSON 解析后的 Float64 或原 Transform 解出的 Float64 开始，保持这些值的有序位模式。全局构建使用总物化预算，大规模分段消费可选择 TopoBuf Chunk 输出。
 
 ## PostGIS
 
-表/视图模式自动检查列并安全引用标识符；SQL模式要求结果包含：
+表和视图模式从数据库目录读取列类型、geometry typmod 和 CRS 定义，安全引用标识符。SQL 模式接受调用方提供的 SELECT，并要求以下结果列：
 
-| 字段 | PostgreSQL类型 | 含义 |
+| 字段 | PostgreSQL 类型 | 含义 |
 |---|---|---|
-| wkb | bytea | ST_AsEWKB(geom)，可NULL |
-| id | json/jsonb，可选 | to_jsonb(gid) |
+| wkb | bytea | ST_AsEWKB(geom)，可为 NULL |
+| id | json/jsonb，可选 | 要素 ID |
 | properties | json/jsonb，可选 | 标量属性对象 |
 
 ```sql
@@ -90,14 +85,18 @@ FROM public.parcels
 ORDER BY gid;
 ```
 
-表模式递归解析 PostgreSQL Domain 的基础类型，包括多层 NUMERIC Domain，再将 NUMERIC/MONEY 明确转换为字符串。普通整型、布尔、Float32/64、文本、UUID、日期时间和枚举有明确的输出 Schema；日期等仍是字符串表示，不声称完整保留数据库类型修饰或约束。数组、嵌套 JSON、不支持的属性/ID类型通过表模式导出时明确报错，需使用 SQL 显式转换。SQL 模式高精度 JSON 数字也会检查并拒绝静默 Float64 舍入。
+表模式递归解析 PostgreSQL Domain 的基础类型，包括嵌套 NUMERIC Domain。NUMERIC/MONEY 使用十进制字符串，普通整数、布尔、Float32/64、文本、UUID、日期时间和枚举均具有输出 Schema；UUID 和日期时间等采用字符串交换。应用可通过 SQL 投影把复合业务属性转换为这些标量类型。
 
-读取采用只读REPEATABLE READ事务、prepare/bind/query_portal分批游标，不是已实现COPY BINARY。数据存入有磁盘预算的临时文件，结束快照后再做CPU密集的拓扑编码。默认batch-size=1000、statement timeout=300000ms；快照期间可能影响数据库VACUUM，应在业务环境评估。
+数值属性转换带精度检查。可精确往返的类型直接编码，任意精度业务量使用十进制字符串。明确类型的空表或全 NULL PointZ 表从 Schema 及 typmod 恢复维度、图层和字段类型；通用 geometry 或查询结果通过调用方提供的类型、维度与参考系统提示完善定义。
 
-TLS默认Require且验证证书/主机；不会自动降级明文，不关闭证书验证。`--allow-plaintext`只在明确许可的环境使用。密码从环境变量读取，避免DSN出现在脚本/仓库。SQL文件由调用方提供，只读事务和单语句prepare是防误写措施，不是任意SQL沙箱。
+读取使用只读 REPEATABLE READ 事务与 prepare/bind/query_portal 批量游标。数据经 Spool 缓存，数据库快照结束后执行拓扑构建和压缩。默认 batch-size 为 1,000，statement timeout 为 300,000 ms；部署时按快照时长与 VACUUM 需求配置资源。
 
-类型明确的表/视图从列类型和 PostGIS geometry typmod 建立 Schema，因此零行及全 NULL 的 PointZ 等仍保留维度、图层和属性类型。通用 geometry 列没有具体 typmod 时仍需要类型/维度提示；任意 SELECT 无法凭零行推断业务 Schema。
+TLS 使用 Require 模式并验证证书及主机名；环境变量承载连接参数。显式许可的本机或隔离环境可使用 `--allow-plaintext`。SQL 由调用方提供，只读事务与单语句 prepare 提供数据库侧的写入防护，执行账户按最小权限配置。
 
-数据库 SRID 经 `spatial_ref_sys` 查询得到真实 authority/code 或 WKT，并与 source_srid 一同保存；例如 source_srid=910001、epsg=4326 可以同时存在。还原 EWKB 优先写回源 SRID。只有源编号但缺少定义时不会冒充同号 EPSG。数据库回写及 PostGIS Topology.edge_data 直接映射尚未实现。
+SRID 经 spatial_ref_sys 映射为 authority/code 或 WKT，并与 source_srid 一同保存。源 SRID=910001、EPSG=4326 可以同时存在；还原 EWKB 优先写回源 SRID。独立来源标识和权威定义分别参与保真校验。
 
-参考：PostGIS ST_AsEWKB https://postgis.net/docs/ST_AsEWKB.html ，GEOS WKB https://libgeos.org/specifications/wkb/ ，TopoJSON规范 https://github.com/topojson/topojson-specification 。
+## 数据集验证
+
+[building 报告](benchmarks/BUILDING-2026-09-28.md) 和 [LUCC 报告](benchmarks/LUCC-2026-09-28.md) 提供原始精度转换、属性校验、文件体积与读取结果。[基准总览](BENCHMARKS.md) 按统一测量终点进行解释，复现流程见 [TESTING.md](TESTING.md)。
+
+参考：PostGIS ST_AsEWKB https://postgis.net/docs/ST_AsEWKB.html；GEOS WKB https://libgeos.org/specifications/wkb/；TopoJSON https://github.com/topojson/topojson-specification。

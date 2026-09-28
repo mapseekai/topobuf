@@ -13,4 +13,4 @@ try {
 } finally { pool.close(); }
 ```
 
-一个 pool 同时绑定一个 dataset；没有 Worker 间共享可变拓扑。详细生命周期、取消和部署要求见 [浏览器接入文档](../../docs/BROWSER.md)。
+一个 pool 同时绑定一个 dataset；各 Worker 独立拥有自己的 WASM 实例与拓扑数据。详细生命周期、取消和部署要求见 [浏览器接入文档](../../docs/BROWSER.md)。

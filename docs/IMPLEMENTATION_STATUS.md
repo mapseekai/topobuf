@@ -1,37 +1,47 @@
-# 实现状态：0.2.2
+# TopoBuf 0.2.2 能力说明
 
-## 已实现
+格式版本：wire 0.2。实现由 Rust 核心库、CLI、PostGIS 适配器、浏览器 WASM、TypeScript SDK 和 Worker 后端组成。
 
-浏览器TS/WASM列式解码、四种压缩、独立Float64/BigInt TypedArray、HTTP Range与File/Blob、ETag版本检查、有界Worker、取消重建、缓存隔离及Vite Canvas Demo。详见BROWSER.md。
+## 几何与坐标
 
-格式规范及单源proto；六种几何XY/XYZ；Chunk局部共享Arc和方向引用；强制Float64位模式无损坐标；原始重复顶点/正负零保留；NULL与EMPTY；列式标量属性、缺失与NULL、字符串字典、64位ID；全局LayerSchema和分块行范围；NONE/Gzip/Brotli/Zstd；Metadata/Chunk/Index CRC32C；尾索引与Read+Seek局部读取；Writer顺序输出；磁盘Spool。
+支持 Point、MultiPoint、LineString、MultiLineString、Polygon、MultiPolygon 的 XY/XYZ 表达。所有有限坐标使用原始 Float64 位模式保存；正负零、次正规数、相邻可表示值、连续重复顶点、环起点和方向逐位保持。
 
-Rust库和CLI支持WKB/EWKB二进制/Hex双向、WKB/EWKB NDJSON双向、GeoJSON/TopoJSON双向、GeoJSON NDJSON输入，以及PostGIS表/视图/只读SQL导出。默认原子输出、不覆盖文件。
+Point EMPTY、整体 MultiPoint EMPTY、空线、空面，以及 MultiLineString/MultiPolygon 中的 EMPTY 子项都有对应表示。几何有效性位图区分 NULL 与 EMPTY，类型与坐标维度由数据集上下文明确描述。
 
-具有协议/转换/损坏输入测试、CLI smoke脚本、合成面网格测量示例、显式环境变量启用的隔离PostGIS集成测试。实测结果以VERIFICATION.md为准。
+## 拓扑和文件组织
 
-## 0.2.1 修复
+Chunk 内采用共享 Arc 表、层级 offsets 和方向引用。同一块内多个图层可共享完全相同的坐标路径。每个块具有独立字典、拓扑和压缩流，支持并行任务分配与局部读取。
 
-高层 Schema/Metadata 及时间戳/Float32/全 NULL 类型往返保真；GeoJSON/TopoJSON/NDJSON 完整上下文、WKT、空 XYZ 和图层顺序；数值属性精度保护；Domain 基础类型递归解析和支持类型空表定义；PostGIS 源 SRID 与权威 CRS 分离；Point+Arc 合计预算；解码成本校验和自适应拆批；逐块 GeoJSON/NDJSON 输出、单要素定位和借用式 WKB 写出。
+容器提供 Metadata、顺序 Chunk frame、尾部索引及 Footer。NONE、Gzip、Brotli、Zstd 四种模式均具有编解码路径；Metadata、Chunk 和 Index 使用 CRC32C 检查完整性。
 
-NDJSON 输出新增 Context 头，单独 EWKB 的 source_srid 不自动当 EPSG。具体接入变更见 [修复记录](REPAIRS-0.2.1.md)。
+## 数据语义
 
-## 0.2.2 浏览器
+显式字段 Schema、自定义 Metadata、名称、图层顺序、空图层、维度和完整 SpatialReference 随高层 Dataset 保留。源数据库 SRID 与 EPSG、authority、WKT 分别表达，EWKB 导出优先恢复源标识。
 
-新增 Rust WASM 列式解码、@topobuf/js TypeScript SDK 和 @topobuf/worker 有界后端；支持 URL/File/Blob/ArrayBuffer/Uint8Array、四种压缩、Float64Array 与 BigInt 数值列、HTTP Range/ETag、取消/超时、压缩帧 LRU 缓存、Worker 重启和 Canvas 演示。校验与输出不展开 Feature 行对象。详见 [浏览器接入](BROWSER.md)。
+列式属性提供布尔、32/64 位整数、32/64 位浮点、字符串和毫秒时间戳。存在性位图与 NULL 位图分别恢复属性键和空值，字符串字典用于复用名称及取值。高精度业务量可显式采用十进制字符串，数值转换带精度检查。
 
-## 明确未实现
+## 转换与数据库导出
 
-浏览器编码器、IndexedDB 持久缓存、地图专用适配器、Rust 原生 HTTP 客户端及原生线程调度；空间RTree；自动noding/吸附/几何修复；重投影；M/ZM、GeometryCollection、曲线、TIN；显式Node/Edge/Face网络profile；跨Chunk共享Arc；嵌套JSON/数组/二进制属性；任意精度Decimal wire类型；数据库回写；PostGIS Topology表直接导出；FGB/GPKG/GeoParquet适配；canonical encoding、文件签名；生产规模基准与长期fuzz。
+WKB/EWKB 支持二进制、Hex、大小端及批量 NDJSON。GeoJSON 提供单几何、Feature、FeatureCollection 和逐行输入；TopoJSON 提供命名对象、Transform、方向引用导入及保持原始精度的绝对坐标导出。
 
-## 坐标契约
+PostGIS 表、视图及 SELECT 通过只读 REPEATABLE READ 快照与批量游标导出。适配器解析 Domain 基础类型、geometry typmod、属性 Schema 与 spatial_ref_sys，完整保存明确类型的空表和全 NULL 表上下文。Spool 通过临时磁盘与全局统计组织大批量输入。
 
-所有支持的有限XY/XYZ坐标逐位保留。无scale/grid-size选项；无浮点差分。0.1量化文件明确拒绝，须从原始数据重导。详情见FORMAT.md。
+## 增量读取与资源管理
 
-## 不做的隐式处理
+Writer 支持顺序 Write 输出及按解码成本自适应拆批。Reader 提供 Read+Seek 定位、逐块读取、按行单要素读取和可中断的要素回调。GeoJSON/NDJSON 逐块输出，TopoJSON 在完整选择集上构建全局拓扑。
 
-不把SRID设置当成重投影；不把NULL几何当成EMPTY；不自动丢弃Z或M；不把网络交叉位置当作连通点；不偷偷修改无效几何；不以JS Number保存超安全范围ID；不把目录范围筛选说成精确空间查询。
+资源管理分别检查输入字节、Protobuf 长度、存储坐标、拓扑展开坐标、字符串与属性展开量、Chunk 数量和磁盘缓存。原子输出保护已有文件，调用方通过资源预算与操作系统限额共同控制运行环境。
 
-## 成熟度
+## 浏览器消费
 
-这是新格式首个Rust参考实现，可用于集成验证和数据链路原型。没有发布到crates.io/NPM，没有正式行业标准地位。跨语言实现、长期兼容策略、许可和大规模真实数据验证应在发布前补齐。
+TypeScript SDK 支持 URL、File、Blob、ArrayBuffer 和 Uint8Array。WASM 输出独立 TypedArray，坐标使用 Float64Array，64 位整数与 ID 使用 BigInt 数值列，字符串属性通过字典索引访问。
+
+HTTP Range 提供强 ETag/If-Range 版本校验、长度与范围检查、受限 200 回退、取消和超时。压缩帧 LRU、有界读取并发及 Worker 队列控制在途资源。Worker 提供独立 WASM 实例、Transferable 输出，以及取消或超时后的实例重建。
+
+Vite + TypeScript + Canvas 演示提供 URL、本地文件、样例和图层选择，支持主线程与 Worker 两种后端。
+
+## 验证依据
+
+功能回归覆盖 108 项 Rust 测试、独立 WKB/EWKB 字节往返、Schema/CRS 回归以及分阶段数据库测试。浏览器在 Chromium、Firefox、WebKit 中验证四种压缩、Buffer 所有权、网络协议、取消恢复和生产构建。
+
+building 与 LUCC 真实数据基准同时记录文件体积、完整读取、导出时间、内存、保真指纹和 Arc 复用；LUCC 进一步提供逐字节空间分解。各执行批次与实测条件见 [验证总览](VERIFICATION.md) 和 [基准总览](BENCHMARKS.md)。
