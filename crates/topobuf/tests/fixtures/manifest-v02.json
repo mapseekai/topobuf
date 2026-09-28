@@ -1,0 +1,10 @@
+{
+  "version": "0.2",
+  "sha256": {
+    "exact-point-v02.ewkb": "918c4b142d840cefe96035d55dd1209dd22edb198bae09306fb832cdb21e6ac5",
+    "exact-point-v02.topobuf": "209b70dc8b4be9a5461f2e3f2da388434401a1093105819a8c041ccaf8b5dcd8",
+    "exact-line-v02.ewkb": "2a2d27078716573dfb3e6da09f17b268f6ffd3f8e05f416950ff4bb064d2ac1f",
+    "exact-line-v02.topobuf": "5f8e603038b8426c1008ceeffe940faf133d8cecb5273b86e1bbede34e1d3a95"
+  },
+  "source": "Python struct; POINT XYZ [0.1, -0.0, smallest positive subnormal]"
+}

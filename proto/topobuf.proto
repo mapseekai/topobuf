@@ -1,0 +1,174 @@
+syntax = "proto3";
+package topobuf.v2;
+
+// Wire format 0.2: mandatory lossless IEEE-754 binary64 coordinates. This file is the only source for generated Rust bindings.
+enum GeometryType {
+  GEOMETRY_TYPE_UNSPECIFIED = 0;
+  POINT = 1;
+  MULTIPOINT = 2;
+  LINESTRING = 3;
+  MULTILINESTRING = 4;
+  POLYGON = 5;
+  MULTIPOLYGON = 6;
+}
+enum PropertyType {
+  PROPERTY_TYPE_UNSPECIFIED = 0;
+  BOOL = 1;
+  INT32 = 2;
+  UINT32 = 3;
+  INT64 = 4;
+  UINT64 = 5;
+  FLOAT32 = 6;
+  FLOAT64 = 7;
+  STRING = 8;
+  TIMESTAMP_MILLIS = 9;
+}
+enum IdType {
+  ID_TYPE_IMPLICIT = 0;
+  ID_TYPE_UINT64 = 1;
+  ID_TYPE_STRING = 2;
+  ID_TYPE_INT64 = 3;
+}
+enum Compression {
+  COMPRESSION_NONE = 0;
+  COMPRESSION_GZIP = 1;
+  COMPRESSION_BROTLI = 2;
+  COMPRESSION_ZSTD = 3;
+}
+enum CoordinateEncoding {
+  COORDINATE_ENCODING_UNSPECIFIED = 0;
+  FLOAT64_BITS = 1;
+}
+message Crs {
+  uint32 epsg = 1;
+  string wkt = 2;
+  // Database-local identifier; never interpreted as an EPSG code.
+  optional uint32 source_srid = 3;
+  string authority = 4;
+  string authority_code = 5;
+}
+message BoundingBox {
+  reserved 1, 2; // Quantized integer bounds from 0.1 must never be reused.
+  repeated double min = 3 [packed = true];
+  repeated double max = 4 [packed = true];
+}
+message PropertySchema {
+  string name = 1;
+  PropertyType type = 2;
+}
+message LayerSchema {
+  uint32 id = 1;
+  string name = 2;
+  GeometryType geometry_type = 3;
+  uint64 feature_count = 4;
+  IdType id_type = 5;
+  repeated PropertySchema properties = 6;
+}
+message DatasetMetadata {
+  string name = 1;
+  uint32 dimensions = 2;
+  reserved 3; // No transform or quantization in 0.2.
+  CoordinateEncoding coordinate_encoding = 8;
+  Crs crs = 4;
+  BoundingBox bbox = 5;
+  map<string, string> metadata = 6;
+  repeated LayerSchema layers = 7;
+}
+message StringTable { repeated string values = 1; }
+message ArcTable {
+  // Scalar offsets; length = arc_count + 1; first = 0; last = coordinates.len().
+  repeated uint32 offsets = 1 [packed = true];
+  // Every scalar is an unmodified f64::to_bits() word, including signed zero.
+  // No floating-point subtraction, integer quantization, or arithmetic prediction.
+  reserved 2; // Legacy integer coordinates.
+  repeated fixed64 coordinates = 3 [packed = true];
+}
+message IdColumn {
+  IdType type = 1;
+  repeated uint64 uint64_values = 2 [packed = true];
+  repeated uint32 string_values = 3 [packed = true];
+  // LSB first. Empty bitmap means all present. IMPLICIT means no external IDs.
+  bytes validity = 4;
+  repeated sint64 int64_values = 5 [packed = true];
+}
+message PropertyColumn {
+  uint32 name = 1;
+  PropertyType type = 2;
+  bytes validity = 3;
+  // Distinguishes absent JSON keys from explicitly null values.
+  bytes presence = 4;
+  repeated bool bool_values = 10 [packed = true];
+  repeated sint32 int32_values = 11 [packed = true];
+  repeated uint32 uint32_values = 12 [packed = true];
+  repeated sint64 int64_values = 13 [packed = true];
+  repeated uint64 uint64_values = 14 [packed = true];
+  repeated float float32_values = 15 [packed = true];
+  repeated double float64_values = 16 [packed = true];
+  repeated uint32 string_values = 17 [packed = true];
+  repeated sint64 timestamp_millis_values = 18 [packed = true];
+}
+message PointGeometry {
+  repeated uint32 geometry_offsets = 1 [packed = true];
+  reserved 2; // Legacy integer coordinates.
+  repeated fixed64 coordinates = 3 [packed = true];
+}
+message MultiPointGeometry {
+  repeated uint32 geometry_offsets = 1 [packed = true];
+  reserved 2; // Legacy integer coordinates.
+  repeated fixed64 coordinates = 3 [packed = true];
+}
+message LineGeometry {
+  repeated uint32 geometry_offsets = 1 [packed = true];
+  repeated uint32 arc_refs = 2 [packed = true];
+}
+message MultiLineGeometry {
+  repeated uint32 geometry_offsets = 1 [packed = true];
+  repeated uint32 part_offsets = 2 [packed = true];
+  repeated uint32 arc_refs = 3 [packed = true];
+}
+message PolygonGeometry {
+  repeated uint32 geometry_offsets = 1 [packed = true];
+  repeated uint32 ring_offsets = 2 [packed = true];
+  repeated uint32 arc_refs = 3 [packed = true];
+}
+message MultiPolygonGeometry {
+  repeated uint32 geometry_offsets = 1 [packed = true];
+  repeated uint32 polygon_offsets = 2 [packed = true];
+  repeated uint32 ring_offsets = 3 [packed = true];
+  repeated uint32 arc_refs = 4 [packed = true];
+}
+message Layer {
+  uint32 name = 1;
+  GeometryType geometry_type = 2;
+  uint32 feature_count = 3;
+  IdColumn ids = 4;
+  oneof geometry {
+    PointGeometry points = 10;
+    MultiPointGeometry multipoints = 11;
+    LineGeometry lines = 12;
+    MultiLineGeometry multilines = 13;
+    PolygonGeometry polygons = 14;
+    MultiPolygonGeometry multipolygons = 15;
+  }
+  repeated PropertyColumn properties = 20;
+  BoundingBox bbox = 21;
+  uint32 layer_id = 22;
+  uint64 row_start = 23;
+  // Null != empty. Null rows MUST have an empty top-level offset interval.
+  bytes geometry_validity = 24;
+}
+message Chunk {
+  uint32 id = 1;
+  BoundingBox bbox = 2;
+  StringTable strings = 3;
+  ArcTable arcs = 4;
+  repeated Layer layers = 5;
+}
+message ChunkIndexEntry {
+  uint32 chunk_id = 1;
+  uint64 offset = 2;
+  uint64 length = 3;
+  BoundingBox bbox = 4;
+  uint32 feature_count = 5;
+}
+message ChunkIndex { repeated ChunkIndexEntry entries = 1; }

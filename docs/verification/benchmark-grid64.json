@@ -1,0 +1,58 @@
+{
+  "dataset": "synthetic adjacent square grid",
+  "features": 4096,
+  "geojson_bytes": 803926,
+  "geojson_gzip_bytes": 47773,
+  "notes": "One measured run per codec; no peak-RSS measurement; includes topology construction in encode; not a representative cross-format benchmark.",
+  "results": [
+    {
+      "bytes": 115833,
+      "codec": "None",
+      "decode_ms": 2.441875,
+      "encode_ms": 5.819457999999999,
+      "validation": {
+        "arcs": 8317,
+        "chunks": 1,
+        "features": 4096,
+        "stored_coordinates": 16637
+      }
+    },
+    {
+      "bytes": 88005,
+      "codec": "Gzip",
+      "decode_ms": 2.50125,
+      "encode_ms": 8.600208,
+      "validation": {
+        "arcs": 8317,
+        "chunks": 1,
+        "features": 4096,
+        "stored_coordinates": 16637
+      }
+    },
+    {
+      "bytes": 73682,
+      "codec": "Brotli",
+      "decode_ms": 2.5292079999999997,
+      "encode_ms": 6.310542,
+      "validation": {
+        "arcs": 8317,
+        "chunks": 1,
+        "features": 4096,
+        "stored_coordinates": 16637
+      }
+    },
+    {
+      "bytes": 102990,
+      "codec": "Zstd",
+      "decode_ms": 1.740667,
+      "encode_ms": 3.977667,
+      "validation": {
+        "arcs": 8317,
+        "chunks": 1,
+        "features": 4096,
+        "stored_coordinates": 16637
+      }
+    }
+  ],
+  "side": 64
+}

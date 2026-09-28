@@ -1,0 +1,15 @@
+[package]
+name = "topobuf-postgis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+topobuf.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+postgres = { version = "0.19", features = ["with-serde_json-1"] }
+postgres-native-tls = "0.5"
+native-tls = "0.2"

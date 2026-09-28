@@ -1,0 +1,4 @@
+    Checking topobuf v0.2.0 (/Users/zhang/code/topobuf/crates/topobuf)
+    Checking topobuf-postgis v0.2.0 (/Users/zhang/code/topobuf/crates/topobuf-postgis)
+    Checking topobuf-cli v0.2.0 (/Users/zhang/code/topobuf/crates/topobuf-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.54s

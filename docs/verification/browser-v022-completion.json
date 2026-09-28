@@ -1,0 +1,48 @@
+{
+  "date": "2026-09-28",
+  "project": "/Users/zhang/code/topobuf",
+  "version": "0.2.2",
+  "wire_version": "0.2",
+  "coordinate_encoding": "FLOAT64_BITS",
+  "rust_tests_passed": 108,
+  "database_tests_ignored": 5,
+  "database_tests_rerun_this_phase": false,
+  "browser_suite_passed": 87,
+  "independent_browser_contract_passed": 39,
+  "engines": [
+    "Chromium",
+    "Firefox",
+    "WebKit"
+  ],
+  "cli_smoke": 40,
+  "cli_repair_checks": 28,
+  "independent_wkb_ewkb_byte_roundtrips": 64,
+  "native_fmt_clippy_build": "passed",
+  "wasm_target_clippy": "passed",
+  "typescript_build": "passed",
+  "production_demo_build": "passed",
+  "browser_encoder_implemented": false,
+  "published": false,
+  "assets": {
+    "packages/topobuf-js/wasm/topobuf_wasm_bg.wasm": {
+      "bytes": 634873,
+      "sha256": "357a50547863edb07d53d914222dc08c5fc048710d6692291418bd323d3c49b3"
+    },
+    "out/npm/topobuf-js-0.2.2.tgz": {
+      "bytes": 286447,
+      "sha256": "47c41d9e6013b4fa432bea68f7020ddc17a1d7d7c9aca4d3132175c660c07ab6"
+    },
+    "out/npm/topobuf-worker-0.2.2.tgz": {
+      "bytes": 6904,
+      "sha256": "f979b200e8d8b50069f36f958322505fab5c6e8f31af016702b02654f8e2301a"
+    }
+  },
+  "logs": {
+    "rust": "docs/verification/browser-v022-rust.log",
+    "browser": "docs/verification/browser-v022-browser.log",
+    "contract": "docs/verification/browser-v022-contract.log",
+    "build": "docs/verification/browser-v022-build.log",
+    "wasm-clippy": "docs/verification/browser-v022-wasm-clippy.log",
+    "packages": "docs/verification/browser-v022-packages.log"
+  }
+}

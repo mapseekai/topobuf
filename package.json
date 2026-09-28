@@ -1,0 +1,24 @@
+{
+  "name": "topobuf-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.15.1",
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build:ts": "tsc -p packages/topobuf-js && tsc -p packages/topobuf-worker",
+    "build:browser": "pnpm build:wasm && pnpm build:ts",
+    "test:browser": "node scripts/test-browser.mjs",
+    "demo": "vite --config examples/browser-demo/vite.config.ts",
+    "build:demo": "vite build --config examples/browser-demo/vite.config.ts",
+    "fixtures": "cargo run --locked --release -p topobuf --example browser_fixtures",
+    "typecheck:demo": "tsc -p examples/browser-demo/tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "@playwright/test": "1.58.2",
+    "@types/node": "22.19.11",
+    "@topobuf/js": "workspace:*",
+    "@topobuf/worker": "workspace:*"
+  }
+}

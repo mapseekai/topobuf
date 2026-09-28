@@ -1,0 +1,34 @@
+/target/
+/out/
+*.tmp
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Browser build outputs and local toolchain
+.tools/
+.browser-work
+node_modules/
+packages/*/dist/
+packages/*/wasm/
+**/*.tsbuildinfo
+playwright-report/
+test-results/
+
+# Browser toolchain and generated outputs
+/node_modules/
+/packages/*/node_modules/
+/packages/*/dist/
+/packages/topobuf-js/wasm/
+/examples/browser-demo/dist/
+/test-results/
+/playwright-report/
+/.tools/
+/.browser-work
+
+test-results-audit/
+
+# Python bytecode cache
+__pycache__/
+*.py[cod]

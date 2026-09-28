@@ -1,0 +1,3 @@
+{"layer": "points", "geometry_type": 1, "srid": 4326, "id": 18446744073709551615, "wkb": "0101000020e6100000000000000000f03f0000000000000040", "properties": {"name": "station", "material": "PE"}}
+{"layer": "points", "geometry_type": 1, "srid": 4326, "id": 2, "wkb": null, "properties": {"name": null}}
+{"layer": "points", "geometry_type": 1, "srid": 4326, "id": 3, "wkb": "0101000020e6100000000000000000f87f000000000000f87f", "properties": {}}

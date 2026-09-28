@@ -1,0 +1,509 @@
+{
+  "version": "0.2.0",
+  "wire_version": "0.2",
+  "date": "2026-09-28",
+  "coordinate_encoding": "FLOAT64_BITS",
+  "rust_passed": 91,
+  "rust_default_ignored": 2,
+  "explicit_postgis_tests_passed": 2,
+  "smoke": {
+    "passed": 40,
+    "failed": 0,
+    "calls": [
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/adjacent.geojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/none.topobuf",
+          "--compression",
+          "none",
+          "--chunk-features",
+          "1"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "validate",
+          "/tmp/topobuf-cli-smoke-kct99bf6/none.topobuf"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "inspect",
+          "/tmp/topobuf-cli-smoke-kct99bf6/none.topobuf",
+          "--verify"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/none.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/none.geojson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/adjacent.geojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/gzip.topobuf",
+          "--compression",
+          "gzip",
+          "--chunk-features",
+          "1"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "validate",
+          "/tmp/topobuf-cli-smoke-kct99bf6/gzip.topobuf"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "inspect",
+          "/tmp/topobuf-cli-smoke-kct99bf6/gzip.topobuf",
+          "--verify"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/gzip.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/gzip.geojson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/adjacent.geojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/brotli.topobuf",
+          "--compression",
+          "brotli",
+          "--chunk-features",
+          "1"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "validate",
+          "/tmp/topobuf-cli-smoke-kct99bf6/brotli.topobuf"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "inspect",
+          "/tmp/topobuf-cli-smoke-kct99bf6/brotli.topobuf",
+          "--verify"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/brotli.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/brotli.geojson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/adjacent.geojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.topobuf",
+          "--compression",
+          "zstd",
+          "--chunk-features",
+          "1"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "validate",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.topobuf"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "inspect",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.topobuf",
+          "--verify"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.geojson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/selected.geojson",
+          "--bbox",
+          "1.1,0.1,1.9,0.9"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/polygons.topojson",
+          "--to",
+          "topojson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/polygons.topojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/re.topobuf",
+          "--srid",
+          "4326"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/re.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/re.geojson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/point.ewkb.hex",
+          "/tmp/topobuf-cli-smoke-kct99bf6/point.topobuf",
+          "--from",
+          "ewkb-hex"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/point.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/point.ewkb",
+          "--to",
+          "ewkb",
+          "--big-endian"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/point.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/point.wkb",
+          "--to",
+          "wkb"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/point.wkb",
+          "/tmp/topobuf-cli-smoke-kct99bf6/from-wkb.topobuf",
+          "--srid",
+          "4326"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "validate",
+          "/tmp/topobuf-cli-smoke-kct99bf6/from-wkb.topobuf"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/records.ndjson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/records.topobuf",
+          "--from",
+          "ewkb-ndjson",
+          "--chunk-features",
+          "1"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/records.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/records.ndjson",
+          "--to",
+          "ewkb-ndjson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/records.ndjson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/records2.topobuf",
+          "--from",
+          "ewkb-ndjson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/records2.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/records2.ndjson",
+          "--to",
+          "ewkb-ndjson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/xyz.topojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/xyz.topobuf",
+          "--srid",
+          "4326"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/xyz.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/xyz.geojson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/xyz.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/xyz.topojson",
+          "--to",
+          "topojson"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/xyz.topojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/xyz2.topobuf"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "validate",
+          "/tmp/topobuf-cli-smoke-kct99bf6/xyz2.topobuf"
+        ],
+        "exit_code": 0,
+        "expected_success": true
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/adjacent.geojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.topobuf"
+        ],
+        "exit_code": 1,
+        "expected_success": false
+      },
+      {
+        "command": [
+          "encode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/bad.wkb",
+          "/tmp/topobuf-cli-smoke-kct99bf6/zstd.topobuf",
+          "--force"
+        ],
+        "exit_code": 1,
+        "expected_success": false
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/point.ewkb",
+          "/tmp/topobuf-cli-smoke-kct99bf6/conflict.topobuf",
+          "--srid",
+          "3857"
+        ],
+        "exit_code": 1,
+        "expected_success": false
+      },
+      {
+        "command": [
+          "decode",
+          "/tmp/topobuf-cli-smoke-kct99bf6/records.topobuf",
+          "/tmp/topobuf-cli-smoke-kct99bf6/null.wkb",
+          "--to",
+          "wkb",
+          "--feature-index",
+          "1"
+        ],
+        "exit_code": 1,
+        "expected_success": false
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/adjacent.geojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/invalid.topobuf",
+          "--from",
+          "unsupported"
+        ],
+        "exit_code": 1,
+        "expected_success": false
+      },
+      {
+        "command": [
+          "encode",
+          "/Users/zhang/code/topobuf/examples/adjacent.geojson",
+          "/tmp/topobuf-cli-smoke-kct99bf6/invalid-type.topobuf",
+          "--geometry-type",
+          "curve"
+        ],
+        "exit_code": 2,
+        "expected_success": false
+      }
+    ]
+  },
+  "lossless_cli": {
+    "wire_version": "0.2",
+    "coordinate_storage": "FLOAT64_BITS",
+    "exact_binary_roundtrips": 64,
+    "codecs": [
+      "none",
+      "gzip",
+      "brotli",
+      "zstd"
+    ],
+    "removed_lossy_flags_rejected": 2,
+    "source": "Python struct binary64; independent of Rust WKB writer",
+    "coverage": "Point/LineString x XY/XYZ x WKB/EWKB x little/big-endian x four codecs"
+  },
+  "checks": [
+    {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--workspace"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "--workspace"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "python3",
+        "scripts/smoke.py"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "python3",
+        "scripts/verify_lossless.py"
+      ],
+      "exit": 0
+    }
+  ],
+  "independent_wire_check": "XYZ 24 coordinate bytes matched the EWKB input in packed fixed64 field 3",
+  "temporary_database_removed": true,
+  "limitations": [
+    "Finite XY/XYZ coordinate sequence preservation, not arbitrary WKB container or JSON text identity",
+    "Legacy quantized 0.1 is rejected; re-export from the authoritative original source",
+    "No new throughput, peak-RSS, or cross-format compression benchmark for 0.2"
+  ]
+}

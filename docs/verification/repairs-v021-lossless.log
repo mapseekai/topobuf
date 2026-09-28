@@ -1,0 +1,1 @@
+{"wire_version": "0.2", "coordinate_storage": "FLOAT64_BITS", "exact_binary_roundtrips": 64, "codecs": ["none", "gzip", "brotli", "zstd"], "removed_lossy_flags_rejected": 2, "source": "Python struct binary64; independent of Rust WKB writer", "coverage": "Point/LineString x XY/XYZ x WKB/EWKB x little/big-endian x four codecs"}

@@ -1,0 +1,20 @@
+{
+  "name": "@topobuf/js",
+  "version": "0.2.2",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist",
+    "wasm"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./wasm": {
+      "types": "./wasm/topobuf_wasm.d.ts",
+      "import": "./wasm/topobuf_wasm.js"
+    }
+  }
+}

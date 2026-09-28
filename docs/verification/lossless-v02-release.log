@@ -1,0 +1,4 @@
+   Compiling topobuf v0.2.0 (/Users/zhang/code/topobuf/crates/topobuf)
+   Compiling topobuf-postgis v0.2.0 (/Users/zhang/code/topobuf/crates/topobuf-postgis)
+   Compiling topobuf-cli v0.2.0 (/Users/zhang/code/topobuf/crates/topobuf-cli)
+    Finished `release` profile [optimized] target(s) in 14.36s

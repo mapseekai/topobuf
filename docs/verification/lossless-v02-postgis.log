@@ -1,0 +1,17 @@
+   Compiling topobuf v0.2.0 (/Users/zhang/code/topobuf/crates/topobuf)
+   Compiling topobuf-postgis v0.2.0 (/Users/zhang/code/topobuf/crates/topobuf-postgis)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.45s
+     Running unittests src/lib.rs (target/debug/deps/topobuf_postgis-4575a0eaa57ea265)
+
+running 2 tests
+test tests::live_postgis_coordinates_bit_exact ... ok
+test tests::live_postgis_cursor_roundtrip ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.03s
+
+   Doc-tests topobuf_postgis
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

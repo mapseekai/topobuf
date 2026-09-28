@@ -1,0 +1,60 @@
+[
+  {
+    "command": [
+      "cargo",
+      "fmt",
+      "--all",
+      "--",
+      "--check"
+    ],
+    "exit": 0
+  },
+  {
+    "command": [
+      "cargo",
+      "clippy",
+      "--workspace",
+      "--all-targets",
+      "--",
+      "-D",
+      "warnings"
+    ],
+    "exit": 0
+  },
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--workspace"
+    ],
+    "exit": 0
+  },
+  {
+    "command": [
+      "cargo",
+      "build",
+      "--release",
+      "--workspace"
+    ],
+    "exit": 0
+  },
+  {
+    "command": [
+      "python3",
+      "scripts/smoke.py"
+    ],
+    "exit": 0
+  },
+  {
+    "command": [
+      "cargo",
+      "run",
+      "--release",
+      "-p",
+      "topobuf",
+      "--example",
+      "wkb_convert"
+    ],
+    "exit": 0
+  }
+]

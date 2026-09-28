@@ -1,0 +1,57 @@
+{
+  "type": "Topology",
+  "transform": {
+    "scale": [
+      0.01,
+      0.01
+    ],
+    "translate": [
+      100,
+      20
+    ]
+  },
+  "arcs": [
+    [
+      [
+        0,
+        0,
+        10
+      ],
+      [
+        100,
+        0,
+        11
+      ],
+      [
+        0,
+        100,
+        12
+      ]
+    ]
+  ],
+  "objects": {
+    "roads": {
+      "type": "GeometryCollection",
+      "geometries": [
+        {
+          "type": "LineString",
+          "arcs": [
+            0
+          ],
+          "properties": {
+            "name": "forward"
+          }
+        },
+        {
+          "type": "LineString",
+          "arcs": [
+            -1
+          ],
+          "properties": {
+            "name": "reverse"
+          }
+        }
+      ]
+    }
+  }
+}
