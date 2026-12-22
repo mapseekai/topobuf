@@ -4,7 +4,7 @@
 
 ## Build the sample
 
-Use Node.js 24, pnpm 11.15.1 and Rust 1.92. Run these commands in the repository root.
+Install Node.js 24, pnpm 11.15.1, and Rust 1.92, then run these commands from the repository root.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -14,11 +14,11 @@ pnpm build:browser
 pnpm demo
 ```
 
-Open `/examples/browser-demo/` on the development server. Select **加载样例** to load the sample. Choose a layer. The demo reads all chunks in sequence and draws the selected layer. To restrict downloads to a viewport, pass a bounding box as shown below.
+Open `/examples/browser-demo/` on the development server, click **加载样例** to load the built-in file, and pick a layer. The demo reads every chunk sequentially and draws the selected layer. To download only a viewport, pass a bounding box as shown below.
 
 ## Request the visible chunks
 
-Use coordinates in the dataset's coordinate reference system. The box contains the minimum X, minimum Y, maximum X and maximum Y. For EPSG:4326 use longitude first.
+Specify coordinates in the dataset's coordinate reference system as `[minX, minY, maxX, maxY]`, putting longitude first for EPSG:4326.
 
 ```ts
 import { TopoBufDataset } from '@topobuf/js';
@@ -33,18 +33,18 @@ try {
 }
 ```
 
-Replace the log with your draw call. Render each chunk as it arrives. Apply a feature filter if you need precise intersections. A matching chunk can contain features outside the box.
+Replace the `console.log` call with your drawing code so each chunk renders as it arrives. Because a matching chunk can still hold features outside the box, add a feature filter if you need exact intersections.
 
-For repeated pans, keep the dataset open until you remove the map layer. Pass an `AbortSignal` to `readChunks` to cancel an obsolete view. The SDK caches compressed frames. A cache hit avoids another download. Use `TopoBufWorkerPool` from `@topobuf/worker` as the `backend` to move decoding off the main thread. Close the dataset before you close the pool.
+For repeated pans, keep the dataset open until you remove the map layer and pass an `AbortSignal` to `readChunks` to cancel stale views. Cached compressed frames avoid duplicate downloads. To move decoding off the main thread, pass a `TopoBufWorkerPool` from `@topobuf/worker` as `backend`, and close the dataset before closing the pool.
 
 ## Check your HTTP server
 
-1. Open the network panel in your browser. Load the file by URL.
-2. Check the first request for `Range: bytes=-24`. The footer gives the position and length of the index. The SDK reads the header, metadata and full index before it requests any geometry.
-3. Check for `206 Partial Content`, a matching `Content-Range` and a strong `ETag`. Each later request uses `If-Range`. If the version changes, reopen the dataset.
-4. Disable whole-file HTTP compression for `.topobuf` files. The index refers to byte positions in the original file. Each chunk already supports its own compression.
-5. For cross-origin requests, allow the application origin, `Range` and `If-Range`. Expose `Content-Range`, `ETag` and `Content-Encoding` to JavaScript.
+1. Open the browser network panel and load the file by URL.
+2. Confirm the first request sends `Range: bytes=-24`. The footer points to the index, so the SDK fetches the header, metadata, and full index before requesting any geometry.
+3. Confirm the response is `206 Partial Content` with a matching `Content-Range` and a strong `ETag`. Later requests send `If-Range`; if the file version changes, reopen the dataset.
+4. Disable whole-file HTTP compression for `.topobuf` files, since index offsets reference the raw file and each chunk is already compressed independently.
+5. For cross-origin requests, allow the application origin along with `Range` and `If-Range`, and expose `Content-Range`, `ETag`, and `Content-Encoding` to JavaScript.
 
-If the first response returns status 200, the SDK downloads the whole file up to a default limit of 64 MiB. That path saves no bandwidth. Check the server or CDN configuration if you expected range requests.
+If the first response comes back with status 200, the SDK downloads the whole file up to a 64 MiB default limit and saves no bandwidth. Fix the server or CDN configuration if you expected byte-range requests.
 
-The first spatial query builds a 16-way tree over chunk bounds in memory. Spatial sorting at write time can reduce the number of matching chunks. A view that intersects every chunk still reads the whole dataset.
+The first spatial query builds a 16-way tree over chunk bounds in memory. Spatial sorting at write time usually cuts the number of matching chunks, though a view overlapping every chunk still fetches the whole dataset.

@@ -1,6 +1,6 @@
 # @topobuf/js
 
-Read a TopoBuf file with WebAssembly. Install the local tarball in a browser project that supports ES modules and WASM assets.
+Read a TopoBuf file in the browser using WebAssembly. Install the local tarball into a project that supports ES modules and `.wasm` assets.
 
 ```ts
 import { TopoBufDataset } from '@topobuf/js';
@@ -15,8 +15,8 @@ try {
 }
 ```
 
-Use a strong ETag and HTTP byte ranges. A bounding box selects whole chunks. A feature can fall outside the view.
+Serve files with a strong ETag and HTTP byte ranges. A bounding box matches whole chunks, so some returned features may fall outside the viewport.
 
-浏览器按块读取文件。服务器需要支持字节范围请求并返回强 ETag。包围盒使用源坐标系，查询返回整个候选块。需要精确结果时，请在应用中筛选要素。
+浏览器端按块读取文件，服务端需要支持字节范围请求并返回强 ETag。包围盒按源坐标系匹配整块，需要精确裁剪时请在应用内再筛一遍要素。
 
 Apache-2.0. See `LICENSE`.

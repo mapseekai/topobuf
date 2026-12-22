@@ -1,19 +1,21 @@
 # TopoBuf 文档
 
-TopoBuf 0.3.0-alpha.1 提供原始 Float64 坐标存储、共享拓扑、列式属性、独立 Chunk、Rust 转换链路以及浏览器 TS/WASM 消费接口。
+这里汇总 TopoBuf 0.3.0-alpha.1 的规范、接入指南、验证记录与基准报告。
 
 | 文档 | 内容 |
 |---|---|
-| [构建预览包](PREVIEW.zh-CN.md) | 本地构建、安装与校验，含[英文版](PREVIEW.md) |
-| [空间读写对照](SPATIAL-BENCHMARK.md) | 体积、写入与视口读取 |
-| [能力说明](IMPLEMENTATION_STATUS.md) | 几何、坐标、属性、转换、分块和浏览器能力 |
-| [格式规范](FORMAT.md) | wire 0.2 字段、布局、引用及校验规则 |
+| [构建预览包](PREVIEW.zh-CN.md) | 本地构建、安装与校验（另有 [英文版](PREVIEW.md)） |
+| [命令行示例](CLI.md) | 预览包 CLI 解压、校验与分块参数用法（中英双语） |
+| [空间读写对照](SPATIAL-BENCHMARK.md) | 空间排序、分层索引和无损压缩对体积、写入及视口读取的影响 |
+| [多图层分块对照](PARTITION-BENCHMARK.md) | `spatial`、`layer`、`sequential` 三种分块模式的共享率、体积与耗时 |
+| [能力说明](IMPLEMENTATION_STATUS.md) | 几何、坐标、属性、转换、分块和浏览器能力清单 |
+| [格式规范](FORMAT.md) | wire 0.2 字段、字节布局、引用和校验规则 |
 | [转换与接入](CONVERSIONS.md) | WKB/EWKB、GeoJSON、TopoJSON、PostGIS 和 NDJSON |
-| [浏览器接口](BROWSER.md) | TypeScript、WASM、TypedArray、HTTP Range 与 Worker |
-| [架构与资源管理](ARCHITECTURE.md) | 执行路径、完整数据上下文、内存所有权与预算 |
-| [验证总览](VERIFICATION.md) | 分阶段功能回归、浏览器验证和真实数据指标 |
-| [真实数据基准](BENCHMARKS.md) | building / LUCC 格式体积、读取、内存及内部占用 |
-| [测试与复现](TESTING.md) | 编译、测试、数据库及基准的运行步骤 |
-| [版本变更](../CHANGELOG.md) | 按版本记录交付能力和接入变化 |
+| [浏览器接口](BROWSER.md) | TypeScript、WASM、TypedArray、HTTP Range 和 Worker |
+| [架构与资源管理](ARCHITECTURE.md) | 执行路径、数据上下文、内存所有权与预算 |
+| [验证总览](VERIFICATION.md) | 功能回归、浏览器测试与真实数据指标 |
+| [真实数据基准](BENCHMARKS.md) | building 和 LUCC 的体积、读取、内存与字节分解 |
+| [测试与复现](TESTING.md) | 编译、测试、数据库与基准的运行步骤 |
+| [版本变更](../CHANGELOG.md) | 各版本的改动与接入变化 |
 
-构建和首次使用从项目 [README](../README.zh-CN.md) 开始；数据消费方案评估从 [基准总览](BENCHMARKS.md) 开始。
+首次构建与试用看中文 [README](../README.zh-CN.md)，选型对比看 [基准总览](BENCHMARKS.md)。

@@ -2,26 +2,26 @@
 
 [English](README.md) · [本地预览包](docs/PREVIEW.zh-CN.md) · [Apache-2.0 许可证](LICENSE)
 
-TopoBuf 0.3.0-alpha.1 是面向空间数据传输的二进制拓扑格式。它以原始 Float64 位模式保存坐标，提供共享 Arc、列式属性、独立 Chunk、尾部索引、Rust 转换工具，以及浏览器 TypeScript/WASM 读取接口。文件格式版本为 wire 0.2。
+TopoBuf 0.3.0-alpha.1 是一种面向空间数据传输的二进制拓扑格式，wire 版本为 0.2。坐标直接按原始 `f64` 位模式存储，支持块内共享 Arc、列式属性、独立 Chunk 压缩与尾部索引，同时提供 Rust 转换工具和浏览器 TypeScript/WASM 读取接口。
 
-这是本地技术预览版。接口和可选压缩方式仍可能变化，请保留源数据。
+当前版本是本地技术预览版，接口和可选压缩方式仍可能调整，请保留好源数据。
 
 ## 核心能力
 
 | 能力 | 说明 |
 |---|---|
-| 坐标保真 | 有限 XY/XYZ 的 Float64 位模式逐位保持，保留正负零、重复顶点、环起点和方向 |
-| 几何表达 | Point、MultiPoint、LineString、MultiLineString、Polygon、MultiPolygon；区分 NULL 与 EMPTY |
-| 共享拓扑 | Chunk 内共享位模式一致的 Arc，通过方向引用恢复原始有序坐标 |
+| 坐标保真 | 有限 XY/XYZ 坐标逐位保存 Float64 位模式，保留正负零、重复顶点、环起点与方向 |
+| 几何类型 | 支持 Point、MultiPoint、LineString、MultiLineString、Polygon、MultiPolygon，区分 NULL 与 EMPTY |
+| 共享拓扑 | 在单个 Chunk 内共享位模式完全一致的 Arc，按方向引用还原原始有序坐标 |
 | 数据上下文 | 保留显式 Schema、元数据、图层顺序、空图层、EPSG/WKT 与源 SRID |
-| 属性列 | 标量属性、字符串字典、存在性与 NULL 位图、64 位 ID 和整数 |
-| 文件组织 | 独立 Chunk、NONE、Gzip、Brotli、Zstd、ShuffleZstd、CRC32C、尾部索引与局部读取 |
-| 转换链路 | WKB/EWKB、GeoJSON、TopoJSON 双向转换；PostGIS 表、视图和查询导出 |
-| 浏览器消费 | URL/File/Blob/ArrayBuffer/Uint8Array、HTTP Range、独立 TypedArray、有界 Worker |
+| 属性列 | 支持标量属性、字符串字典、存在性与 NULL 位图，以及 64 位 ID 和整数 |
+| 文件组织 | 独立 Chunk，支持 NONE、Gzip、Brotli、Zstd 和 ShuffleZstd 压缩，带 CRC32C 校验、尾部索引与局部读取 |
+| 格式转换 | 双向转换 WKB/EWKB、GeoJSON、TopoJSON，并支持从 PostGIS 表、视图和查询导出 |
+| 浏览器读取 | 支持 URL、File、Blob、ArrayBuffer、Uint8Array 和 HTTP Range，返回独立 TypedArray，支持有界 Worker |
 
 ## 快速开始
 
-请使用 Rust 1.92 或更高版本。Debian 和 Ubuntu 需要安装 `build-essential`、`pkg-config` 和 `libssl-dev`。Rust 构建使用 C/C++ 工具链，PostGIS 适配器使用系统 TLS，Protobuf 编译器通过 `protoc-bin-vendored` 提供。
+需要 Rust 1.92 或更高版本和 C/C++ 工具链。在 Debian 或 Ubuntu 上先安装 `build-essential`、`pkg-config` 和 `libssl-dev`。PostGIS 适配器使用系统 TLS，Protobuf 编译器由 `protoc-bin-vendored` 提供。
 
 ```sh
 cargo build --release --locked --workspace
@@ -31,9 +31,7 @@ mkdir -p out
 ./target/release/topobuf decode out/adjacent.topobuf out/adjacent.geojson
 ```
 
-示例包含两个相邻多边形。校验结果应显示一个块、两个要素。
-
-输出采用同目录临时文件和原子替换。默认保护已有目标文件，成功写出后形成完整成品；需要替换已有文件时显式传入 `--force`。
+示例包含两个相邻多边形，校验结果应为一个块、两个要素。CLI 会先写到同目录的临时文件，完成后再原子替换目标文件。默认不覆盖已有文件，需要覆盖时显式加上 `--force`。
 
 ### 选择分块方式与无损压缩
 
@@ -48,22 +46,20 @@ mkdir -p out
 | `--partition layer` | 每个图层独立排序和分块，兼容旧参数 `--spatial-sort` | 按图层读取 |
 | `--partition sequential` | 逐层按输入顺序分块 | 依赖原始图层内行号 |
 
-前两种模式会改变行号，请用显式 ID 追踪要素。三种模式都保留要素内的顶点顺序和全部坐标位。Rust 使用 `EncodeOptions.partition` 选择模式。`encode` 和 `postgis` 使用相同参数。NDJSON 和 PostGIS 使用同一份临时文件分批排序，按顺序回读各批记录并归并。请为临时文件留出磁盘空间。详见[千万行写入测试](docs/benchmarks/EXTERNAL.md)和[三种分块方式实测](docs/PARTITION-BENCHMARK.md)。
+前两种模式会改变行号，请用显式 ID 追踪要素。三种模式都会保留要素内的顶点顺序和全部坐标位。Rust 中通过 `EncodeOptions.partition` 指定模式，`encode` 和 `postgis` 使用相同参数。NDJSON 与 PostGIS 都在同一个临时文件里分批排序，再按顺序回读归并，需要为临时文件留出磁盘空间。详情见 [千万行写入测试](docs/benchmarks/EXTERNAL.md) 和 [三种分块方式实测](docs/PARTITION-BENCHMARK.md)。
 
-默认压缩方式为 Zstd。`auto-zstd` 逐块比较普通 Zstd 与坐标字节重排后的 Zstd（`shuffle-zstd`），保留较小的结果，代价是两次压缩。两者均保留全部坐标位，读取时应使用支持帧 codec 4 的新版读取器。
-
-详见[编码规范](docs/FORMAT.md)与[读写对照实验](docs/SPATIAL-BENCHMARK.md)。
+默认压缩方式是 Zstd。`auto-zstd` 会逐块比较普通 Zstd 和坐标字节重排后的 Zstd（`shuffle-zstd`），留下更小的结果，代价是多压缩一次。两种方式都保留全部坐标位，但读取 codec 4 帧需要使用新版读取器。细节见 [编码规范](docs/FORMAT.md) 和 [读写对照实验](docs/SPATIAL-BENCHMARK.md)。
 
 ## Rust 转换
 
-| 数据入口 | 使用方式 |
+| 数据入口 | 用法 |
 |---|---|
-| WKB/EWKB 二进制与 Hex | 编码、解码、大小端选择、单要素读取及源 SRID 保留 |
-| WKB/EWKB NDJSON | 批量要素、属性、ID、NULL 几何及完整上下文头 |
-| GeoJSON | Geometry、Feature、FeatureCollection 输入；混合类型分层；逐块 FeatureCollection 输出 |
-| GeoJSON NDJSON | 逐行输入，经磁盘缓存统计 Schema，再分块编码 |
-| TopoJSON | 命名对象、Transform、Arc 方向导入；原始精度绝对坐标导出 |
-| PostGIS | 只读快照、表/视图/SELECT、游标批量读取、类型解析、磁盘缓存和分块导出 |
+| WKB/EWKB 二进制与 Hex | 编解码、选择大小端、读取单要素并保留源 SRID |
+| WKB/EWKB NDJSON | 批量要素、属性、ID、NULL 几何和完整上下文头 |
+| GeoJSON | 读取 Geometry、Feature、FeatureCollection，混合类型自动分层，按 Chunk 输出 FeatureCollection |
+| GeoJSON NDJSON | 逐行读入，经磁盘缓存统计 Schema 后分块编码 |
+| TopoJSON | 导入命名对象、Transform 与 Arc 方向引用，按原始精度导出绝对坐标 |
+| PostGIS | 只读快照导出表、视图和 SELECT 查询，使用游标批量读取、类型解析、磁盘缓存与分块写出 |
 
 ```sh
 ./target/release/topobuf encode examples/point.ewkb.hex out/point.topobuf --from ewkb-hex
@@ -73,9 +69,9 @@ mkdir -p out
 ./target/release/topobuf encode examples/xyz.topojson out/xyz.topobuf --epsg 4326
 ```
 
-`--srid` 在 WKB/EWKB 路线中补充或校验源数据库标识，保存到 `source_srid`；`--epsg` 设置明确的权威坐标参考定义。坐标沿用输入值。PostGIS 导出查询 `spatial_ref_sys`，分别保留源标识与权威定义；还原 EWKB 时优先写回源 SRID。
+在 WKB/EWKB 转换中，`--srid` 用于补充或校验源数据库标识，写入 `source_srid`。`--epsg` 用于指定权威坐标参考定义，不会改动坐标值。PostGIS 导出时会查询 `spatial_ref_sys`，分别记录源标识和权威定义。还原 EWKB 时优先写回源 SRID。
 
-生产连接使用 TLS 验证证书和主机名。运行示例前，在环境中设置 `TOPOBUF_DATABASE_URL`。
+生产数据库连接使用 TLS 校验证书和主机名。运行下面命令前，请在环境变量中设置 `TOPOBUF_DATABASE_URL`。
 
 ```sh
 ./target/release/topobuf postgis out/parcels.topobuf \
@@ -97,11 +93,11 @@ fn main() -> anyhow::Result<()> {
 }
 ```
 
-服务器可以直接返回编码字节。携带属性的批量数据使用 `Feature`、`Dataset` 或 `Spool::push_wkb`；流式输出使用 `Reader::for_each_feature`。NDJSON 首行 `TopoBufContext` v1 保存数据集上下文，其后为要素记录。
+服务端可直接返回编码后的字节流。带属性的批量数据使用 `Feature`、`Dataset` 或 `Spool::push_wkb`，流式输出使用 `Reader::for_each_feature`。NDJSON 首行的 `TopoBufContext` v1 保存数据集上下文，后面每行对应一个要素。
 
-## 浏览器 TypeScript / WASM
+## 浏览器 TypeScript 与 WASM
 
-`@topobuf/js` 提供数据源与列式读取，`@topobuf/worker` 提供可取消的有界解码后端。返回值为 JS 独立拥有的 Float64Array、BigInt64Array、Uint32Array 等缓冲区；生命周期与 WASM 内存分离。
+`@topobuf/js` 负责数据源与列式读取，`@topobuf/worker` 提供可取消的有界 Worker 后端。接口返回 JS 独立拥有的 `Float64Array`、`BigInt64Array`、`Uint32Array` 等缓冲区，释放 WASM 或内存扩容后，已返回的数组依然有效。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -109,7 +105,7 @@ pnpm build:browser
 pnpm demo
 ```
 
-开发页面：`http://127.0.0.1:5198/examples/browser-demo/`。支持 URL、本地文件、内置样例与图层切换。首次准备 wasm32 target 与匹配 wasm-bindgen CLI 的步骤见 [浏览器接入](docs/BROWSER.md)。
+开发页位于 `http://127.0.0.1:5198/examples/browser-demo/`，支持 URL、本地文件、内置样例和图层切换。首次安装 `wasm32` target 和对应版本 `wasm-bindgen` CLI 的步骤见 [浏览器接口](docs/BROWSER.md)。
 
 ```ts
 import { TopoBufDataset } from '@topobuf/js';
@@ -130,15 +126,15 @@ try {
 }
 ```
 
-HTTP Range 使用强 ETag 与 If-Range 保持跨请求版本一致。传入 `readChunks({ bbox })` 后，SDK 会通过内存索引筛选相交块，返回块内所有要素。缓存、并发读取、队列及解码分别具有资源预算，主线程与 Worker 两种后端均可消费相同列式结果。
+HTTP Range 请求携带强 ETag 和 `If-Range`，确保多次请求读到同一文件版本。传入 `readChunks({ bbox })` 后，SDK 会通过内存索引筛选相交块，返回块内全部要素。缓存、并发读取、队列和解码各自设有上限，主线程与 Worker 返回相同的列式结构。
 
 ## 0.2.2 真实数据基准
 
-已使用本地 building 与 LUCC 数据对 GeoJSON、TopoJSON、FlatGeobuf、GeoArrow 和 TopoBuf 完成格式体积、读取、导出、峰值内存及保真对比。
+下面是在本地 building 和 LUCC 数据集上对比 GeoJSON、TopoJSON、FlatGeobuf、GeoArrow 和 TopoBuf 的关键结果：
 
 | 实测项目 | building | LUCC |
 |---|---:|---:|
-| 要素 / 坐标位置 | 251,014 / 1,534,849 | 9,384 / 4,345,620 |
+| 要素与坐标位置 | 251,014 / 1,534,849 | 9,384 / 4,345,620 |
 | 坐标维度 | XYZ | XY |
 | TopoBuf 原始编码文件 | 38.78 MiB | 64.08 MiB |
 | TopoBuf Brotli 文件 | 15.61 MiB | 40.35 MiB |
@@ -146,9 +142,9 @@ HTTP Range 使用强 ETag 与 If-Range 保持跨请求版本一致。传入 `rea
 | GeoArrow 原始编码，浏览器完整还原 | 62.3 ms | 70.5 ms |
 | 重复使用的 Arc | 0 | 26,175 |
 
-读取时间对应已在内存的输入，经 2 次预热、7 次测量取中位数，以全部几何和属性对象就绪为终点。结果按数据集与访问目标解释：两份数据中 GeoArrow 完整还原最快，TopoBuf 原始编码文件体积最小；统一 gzip-6 后，building 的 GeoArrow 和 LUCC 的严格保真 TopoJSON 分别取得各自最小体积。
+读取耗时从内存字节开始计时，到全部几何和属性对象就绪为止，预热 2 次后测量 7 次取中位数。两份数据中，GeoArrow 的完整还原速度最快，TopoBuf 的原始编码文件最小。统一做整文件 gzip-6 后，building 上最小的是 GeoArrow，LUCC 上最小的是严格保序的 TopoJSON。
 
-LUCC 的字节级分析显示，TopoBuf 中坐标占 **97.65%**，属性、位图与字典合计 **0.4039 MiB**。完整指标与测试条件见 [基准总览](docs/BENCHMARKS.md)、[building 报告](docs/benchmarks/BUILDING-2026-09-28.md) 和 [LUCC 报告](docs/benchmarks/LUCC-2026-09-28.md)。
+对 LUCC 的字节分解显示，TopoBuf 中坐标占 **97.65%**，属性、位图和字典合计 **0.4039 MiB**。完整数据和测试条件见 [基准总览](docs/BENCHMARKS.md)、[building 报告](docs/benchmarks/BUILDING-2026-09-28.md) 和 [LUCC 报告](docs/benchmarks/LUCC-2026-09-28.md)。
 
 ## 文档与复现
 
@@ -163,4 +159,4 @@ python3 scripts/verify_lossless.py
 python3 scripts/verify_repairs.py
 ```
 
-协议单一来源为 [`crates/topobuf/proto/topobuf.proto`](crates/topobuf/proto/topobuf.proto)。本地包交付、运行参数、数据库集成测试及数据集基准复现步骤集中在 [测试说明](docs/TESTING.md)。
+协议字段以 [`crates/topobuf/proto/topobuf.proto`](crates/topobuf/proto/topobuf.proto) 为准。本地包交付、运行参数、数据库集成测试和数据集基准复现步骤见 [测试说明](docs/TESTING.md)。
