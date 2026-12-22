@@ -1,0 +1,6 @@
+{"overlap": true, "mode": "spatial", "bytes": 312708, "chunks": 54, "cross": 20180, "references": 82477, "shared": 20180, "stored": 20237, "write_ms": 381.377, "write_mib": 134.602, "read_ms": 106.775, "read_mib": 6.809}
+{"overlap": true, "mode": "layer", "bytes": 523765, "chunks": 54, "cross": 0, "references": 82694, "shared": 34568, "stored": 48126, "write_ms": 380.332, "write_mib": 134.598, "read_ms": 120.565, "read_mib": 7.504}
+{"overlap": true, "mode": "sequential", "bytes": 579800, "chunks": 54, "cross": 0, "references": 36027, "shared": 1946, "stored": 34081, "write_ms": 329.251, "write_mib": 134.531, "read_ms": 110.94, "read_mib": 7.254}
+{"overlap": false, "mode": "spatial", "bytes": 503292, "chunks": 54, "cross": 0, "references": 82662, "shared": 33766, "stored": 48896, "write_ms": 388.854, "write_mib": 134.602, "read_ms": 120.971, "read_mib": 7.379}
+{"overlap": false, "mode": "layer", "bytes": 523445, "chunks": 54, "cross": 0, "references": 82694, "shared": 34568, "stored": 48126, "write_ms": 388.656, "write_mib": 134.531, "read_ms": 115.832, "read_mib": 7.504}
+{"overlap": false, "mode": "sequential", "bytes": 579587, "chunks": 54, "cross": 0, "references": 36027, "shared": 1946, "stored": 34081, "write_ms": 338.382, "write_mib": 134.48, "read_ms": 113.121, "read_mib": 7.059}

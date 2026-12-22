@@ -1,0 +1,84 @@
+name: Test and package preview
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-15-intel, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: rustup toolchain install 1.92.0 --profile minimal
+      - run: rustup default 1.92.0
+      - run: cargo build --release --workspace --locked
+      - run: python scripts/package-preview.py native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.os }}
+          path: out/preview/*/native/
+          if-no-files-found: error
+
+  integration:
+    runs-on: ubuntu-24.04
+    services:
+      postgis:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_DB: topobuf_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:15432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d topobuf_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --global pnpm@11.15.1
+      - run: rustup toolchain install 1.92.0 --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+      - run: rustup default 1.92.0
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast -- --include-ignored
+        env:
+          TOPOBUF_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:15432/topobuf_test?sslmode=disable
+      - run: cargo build --release --locked --workspace
+      - run: python scripts/smoke.py
+      - run: python scripts/verify_lossless.py
+      - run: python scripts/verify_repairs.py
+      - run: cargo run --locked -p topobuf --example wkb_convert
+      - run: bash scripts/package-crates.sh
+      - run: cargo install wasm-bindgen-cli --locked --version 0.2.104 --root .tools
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:browser
+      - run: pnpm typecheck:demo
+      - run: pnpm build:demo
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm test:browser
+      - run: node scripts/build-browser-audit.mjs
+      - run: pnpm exec playwright test --config playwright.audit.config.ts
+      - run: python scripts/package-preview.py sdk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-and-docs
+          path: out/preview/*/sdk/
+          if-no-files-found: error

@@ -22,7 +22,11 @@ fn main() -> Result<()> {
         let value = topojson::to_value(&dataset, &options)?;
         serde_json::to_writer(BufWriter::new(fs::File::create(output)?), &value)?;
     } else {
-        write_dataset(BufWriter::new(fs::File::create(output)?), &dataset, &options)?;
+        write_dataset(
+            BufWriter::new(fs::File::create(output)?),
+            &dataset,
+            &options,
+        )?;
     }
     Ok(())
 }

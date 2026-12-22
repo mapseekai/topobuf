@@ -11,7 +11,7 @@
 | @topobuf/js | URL/本地输入、目录、Range、BBox 候选块、缓存和读取并发 |
 | @topobuf/worker | 有界队列、独立实例、任务取消、超时与 Transferable 输出 |
 
-`proto/topobuf.proto` 是协议模型的单一来源，由 vendored protoc 生成 prost 绑定。Rust 核心以 safe Rust 编写；依赖、压缩工作区和宿主资源由各自的检查与预算管理。
+`crates/topobuf/proto/topobuf.proto` 是协议模型的单一来源，由 vendored protoc 生成 prost 绑定。Rust 核心以 safe Rust 编写；依赖、压缩工作区和宿主资源由各自的检查与预算管理。
 
 ## 编码执行路径
 

@@ -20,21 +20,21 @@ cargo run --release -p topobuf --example wkb_convert
 | 测试 | 覆盖能力 |
 |---|---|
 | tests/wkb.rs | 固定字节布局向量，XY/XYZ、大小端、EWKB SRID、ISO XYZ、六类几何与异常输入 |
-| tests/lossless.rs | Float64 位模式、正负零、次正规数、极值、1 ULP、重复顶点与四种压缩 |
+| tests/lossless.rs | Float64 位模式、正负零、次正规数、极值、1 ULP、重复顶点与五种压缩 |
 | tests/roundtrip.rs | 共享边、已有节点拆分、输入几何保持、跨层共享、Schema、64 位数据及局部读取 |
 | tests/repairs.rs | 显式 Schema/Metadata、精度保护、空 XYZ/WKT、自适应拆批和可中断回调 |
 | tests/security.rs | 截断、bit 变异、偏移、CRC、解压与展开预算、异常输入受控返回 |
 | tests/browser_transport.rs | 目录与 frame、列式结构校验及资源限制 |
 
-Python 独立脚本以 struct 产生 WKB/EWKB 输入，按六十四组方言、字节序、维度和压缩组合执行精确字节比较。CLI 脚本运行 Release 可执行文件，验证 Context、图层、64 位 ID、范围读取与原子输出保护。
+Python 独立脚本以 struct 产生 WKB/EWKB 输入，按八十组方言、字节序、维度和压缩组合执行精确字节比较。CLI 脚本运行 Release 可执行文件，验证 Context、图层、64 位 ID、范围读取与原子输出保护。
 
 ## PostGIS 集成
 
 使用可抛弃、已明确授权的隔离数据库，每次验证准备新的测试库：
 
 ```sh
-export TOPOBUF_TEST_DATABASE_URL='postgresql://test_user:test_password@127.0.0.1:15432/postgres'
-cargo test -p topobuf-postgis -- --ignored --nocapture
+# 在环境中将 TOPOBUF_TEST_DATABASE_URL 指向启用了 PostGIS 的临时库
+cargo test --locked -p topobuf-postgis -- --ignored --nocapture
 ```
 
 数据库用例通过显式环境变量启用，创建专用表、Domain 和空间参考记录。结果按实际执行单独计数，覆盖游标、Float64 字节、嵌套 Numeric Domain、明确类型空表和本地 SRID 与权威 CRS 映射。完成后清理隔离测试实例。
@@ -46,7 +46,6 @@ cargo test -p topobuf-postgis -- --ignored --nocapture
 ```sh
 pnpm install --frozen-lockfile
 pnpm build:browser
-pnpm fixtures
 pnpm build:demo
 pnpm exec playwright install chromium firefox webkit
 pnpm test:browser

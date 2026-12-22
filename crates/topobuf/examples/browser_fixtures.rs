@@ -21,6 +21,19 @@ fn main() -> Result<()> {
     fs::create_dir_all(&path)?;
     let a = [120.12345678901234, -0.0, f64::from_bits(1)];
     let b = [f64::from_bits(a[0].to_bits() + 1), 31.5, -0.0];
+    let joint = Dataset {
+        name: "joint".into(),
+        dimensions: 3,
+        layers: vec![
+            layer("forward", vec![Geometry::LineString(vec![a, b])]),
+            layer("reverse", vec![Geometry::LineString(vec![b, a])]),
+        ],
+        ..Default::default()
+    };
+    fs::write(
+        path.join("joint.topobuf"),
+        encode(&joint, &EncodeOptions::default())?,
+    )?;
     let c = [121.0, 32.0, 8.0];
     let square = vec![
         [0., 0., 0.],
@@ -149,8 +162,10 @@ fn main() -> Result<()> {
         ("gzip", Compression::Gzip),
         ("brotli", Compression::Brotli),
         ("zstd", Compression::Zstd),
+        ("shuffle-zstd", Compression::ShuffleZstd),
     ] {
         let o = EncodeOptions {
+            partition: topobuf::Partition::Sequential,
             compression,
             chunk_features: 2,
             ..Default::default()

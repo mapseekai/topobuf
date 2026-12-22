@@ -177,3 +177,16 @@ async function xyTest(worker: boolean) {
   } finally { ds.close(); pool?.close(); }
 }
 Object.assign((window as any).topobufTests, { xyTest });
+
+async function jointTest(worker: boolean) {
+  const pool = worker ? new TopoBufWorkerPool({ size: 1 }) : undefined;
+  const ds = await TopoBufDataset.open('/data/joint.topobuf', { backend: pool });
+  try {
+    const chunk = await ds.readChunk(0);
+    return chunk.layers.map(layer => ({
+      refs: Array.from(layer.geometry.arcRefs),
+      bits: positions(chunk, layer, 0),
+    }));
+  } finally { ds.close(); pool?.close(); }
+}
+Object.assign((window as any).topobufTests, { jointTest });

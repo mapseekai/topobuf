@@ -1,6 +1,6 @@
 # TopoBuf Browser Runtime
 
-版本：0.2.2；读取 wire 0.2。浏览器接口是 TypeScript + Rust/WASM 的**列式解码器**，以原始精度坐标、共享 Arc 和属性列向消费层交付数据。
+版本：0.3.0-alpha.1；读取 wire 0.2。浏览器接口是 TypeScript + Rust/WASM 的**列式解码器**，以原始精度坐标、共享 Arc 和属性列向消费层交付数据。
 
 ## 1. 组成
 
@@ -24,7 +24,6 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.104 --locked --root .tools
 pnpm install --frozen-lockfile
 pnpm build:browser
-pnpm fixtures
 pnpm demo
 ```
 
@@ -39,7 +38,7 @@ pnpm exec playwright install chromium firefox webkit
 pnpm test:browser
 ```
 
-`pnpm test:browser` 使用已构建的 TS/WASM、参考样例和生产 Demo 文件；完整复现应先运行 `pnpm build:browser && pnpm fixtures && pnpm build:demo`。生产入口在 `examples/browser-demo/dist/examples/browser-demo/index.html`，部署时保留同一 dist 下 assets 的目录关系。
+`pnpm test:browser` 使用已构建的 TS/WASM、参考样例和生产 Demo 文件；完整复现应先运行 `pnpm build:browser && pnpm build:demo`。生产入口在 `examples/browser-demo/dist/examples/browser-demo/index.html`，部署时保留同一 dist 下 assets 的目录关系。
 
 ## 3. 基本使用
 
@@ -79,7 +78,7 @@ try {
 
 默认后端在当前线程调用 WASM。大块数据可选择 Worker。`readChunk` 接受目录位置 `entry.position`；`entry.id` 用于标识 wire Chunk。
 
-`queryBBox` 在源 CRS 中对具有 BBox 的 Chunk 执行线性相交筛选，返回完整候选块。纯 NULL/EMPTY 等省略 BBox 的块通过目录位置读取。精确要素筛选可在消费层基于候选块继续处理。
+`queryBBox` 在源 CRS 中对具有 BBox 的 Chunk 通过按需构建的 16 叉索引筛选相交块，返回候选块的目录项。纯 NULL/EMPTY 等省略 BBox 的块通过目录位置读取。精确要素筛选可在消费层基于候选块继续处理。
 
 顺序读取全部或候选块：
 
@@ -162,14 +161,18 @@ Metadata 中的全局 featureCount、目录 offset/length、LayerView.rowStart �
 
 ## 7. HTTP Range 部署
 
-打开 URL 时只读取 Footer、16 字节 Header、Metadata prefix 和 Index。读取具体 Chunk 才请求它的 frame。固定头、元数据、索引和 frame 都经过 Rust 校验，HTTP 声明的计数和偏移经核对后使用。
+浏览器先请求最后 24 字节（`Range: bytes=-24`），从文件尾取出目录的位置和长度。服务器返回 206 时，SDK 再读取 16 字节文件头、带元数据的文件前缀和完整目录。此时还没有下载几何数据。
+
+在地图中调用 `dataset.readChunks({ bbox, signal })`。SDK 首次查询时会按连续 16 个块合并包围盒，逐层构建内存索引。读取器按文件顺序请求命中的压缩块。每个块都能独立解码。应用收到一个块就可以绘制其中的要素，无需等其他块下载完成。
+
+平移地图时保留同一个 dataset，用 AbortController 取消上一次视口的读取。命中缓存时不再下载该块。示例页面默认遍历全部块并绘制所选图层，按视口下载需要传入源坐标系下的 bbox。
 
 服务应提供：
 
 ```http
 Accept-Ranges: bytes
 ETag: "immutable-content-version"
-Access-Control-Expose-Headers: ETag, Content-Range, Content-Length, Accept-Ranges
+Access-Control-Expose-Headers: ETag, Content-Range, Content-Length, Accept-Ranges, Content-Encoding
 ```
 
 跨域自定义鉴权、If-Range 等请求的 CORS 预检也需要服务配置允许。鉴权信息与文件内容应按应用的私有缓存策略管理；接口通过 `source.headers` 和 `source.credentials` 配置请求上下文。

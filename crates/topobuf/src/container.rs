@@ -10,7 +10,7 @@ use crate::{
 use anyhow::{bail, ensure, Context};
 use prost::Message;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     io::{self, Cursor, Read, Seek, SeekFrom, Write},
     str::FromStr,
@@ -27,6 +27,9 @@ pub enum Compression {
     Gzip = 1,
     Brotli = 2,
     Zstd = 3,
+    ShuffleZstd = 4,
+    /// Writer policy only. Each frame stores codec 3 or 4, never 255.
+    AutoZstd = 255,
 }
 impl TryFrom<u8> for Compression {
     type Error = anyhow::Error;
@@ -36,6 +39,7 @@ impl TryFrom<u8> for Compression {
             1 => Ok(Self::Gzip),
             2 => Ok(Self::Brotli),
             3 => Ok(Self::Zstd),
+            4 => Ok(Self::ShuffleZstd),
             _ => bail!("unknown compression codec {v}"),
         }
     }
@@ -48,7 +52,9 @@ impl FromStr for Compression {
             "gzip" => Ok(Self::Gzip),
             "brotli" => Ok(Self::Brotli),
             "zstd" => Ok(Self::Zstd),
-            _ => bail!("compression must be none, gzip, brotli, or zstd"),
+            "auto-zstd" => Ok(Self::AutoZstd),
+            "shuffle-zstd" => Ok(Self::ShuffleZstd),
+            _ => bail!("compression must be none, gzip, brotli, zstd, shuffle-zstd, or auto-zstd"),
         }
     }
 }
@@ -59,12 +65,15 @@ impl fmt::Display for Compression {
             Self::Gzip => "gzip",
             Self::Brotli => "brotli",
             Self::Zstd => "zstd",
+            Self::AutoZstd => "auto-zstd",
+            Self::ShuffleZstd => "shuffle-zstd",
         })
     }
 }
 #[derive(Debug, Clone)]
 pub struct EncodeOptions {
     // Coordinates are always bit-exact FLOAT64_BITS; no precision-reducing options.
+    pub partition: crate::Partition,
     pub compression: Compression,
     pub chunk_features: usize,
     pub chunk_coordinates: usize,
@@ -73,6 +82,7 @@ pub struct EncodeOptions {
 impl Default for EncodeOptions {
     fn default() -> Self {
         Self {
+            partition: crate::Partition::default(),
             compression: Compression::Zstd,
             chunk_features: 10_000,
             chunk_coordinates: 250_000,
@@ -105,7 +115,8 @@ fn compress(bytes: &[u8], codec: Compression) -> Result<Vec<u8>> {
             }
             out
         }
-        Compression::Zstd => {
+        Compression::AutoZstd => bail!("auto-zstd is not a frame codec"),
+        Compression::Zstd | Compression::ShuffleZstd => {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 zstd::stream::encode_all(Cursor::new(bytes), 3)?
@@ -137,7 +148,8 @@ pub(crate) fn decompress(
     let mut source: Box<dyn Read + '_> = match codec {
         Compression::Gzip => Box::new(flate2::read::MultiGzDecoder::new(bytes)),
         Compression::Brotli => Box::new(brotli::Decompressor::new(bytes, 4096)),
-        Compression::Zstd => {
+        Compression::AutoZstd => bail!("auto-zstd is not a frame codec"),
+        Compression::Zstd | Compression::ShuffleZstd => {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let mut d = zstd::stream::read::Decoder::new(bytes)?;
@@ -166,6 +178,9 @@ pub(crate) fn decompress(
     );
     let mut extra = [0];
     ensure!(source.read(&mut extra)? == 0, "extra decompressed bytes");
+    if codec == Compression::ShuffleZstd {
+        wire::shuffle_coordinates(&mut out, limits, true)?;
+    }
     Ok(out)
 }
 fn u32_at(b: &[u8], i: usize) -> u32 {
@@ -240,15 +255,30 @@ impl<W: Write> Writer<W> {
             &self.options.limits,
         )?;
         codec::decode_chunk(&chunk, &self.metadata, &self.options.limits)?;
-        let raw = encode_message(&chunk, MessageKind::Chunk, &self.options.limits)?;
-        let payload = compress(&raw, self.options.compression)?;
+        let mut raw = encode_message(&chunk, MessageKind::Chunk, &self.options.limits)?;
+        let checksum = crc32c::crc32c(&raw);
+        let (codec, payload) = match self.options.compression {
+            mode @ (Compression::AutoZstd | Compression::ShuffleZstd) => {
+                // Repeated coordinate words can compress better before shuffling.
+                let plain = (mode == Compression::AutoZstd)
+                    .then(|| compress(&raw, Compression::Zstd))
+                    .transpose()?;
+                wire::shuffle_coordinates(&mut raw, &self.options.limits, false)?;
+                let shuffled = compress(&raw, Compression::ShuffleZstd)?;
+                match plain {
+                    Some(bytes) if bytes.len() <= shuffled.len() => (Compression::Zstd, bytes),
+                    _ => (Compression::ShuffleZstd, shuffled),
+                }
+            }
+            mode => (mode, compress(&raw, mode)?),
+        };
         let mut header = [0u8; 32];
         header[..4].copy_from_slice(b"TCHK");
-        header[4] = self.options.compression as u8;
+        header[4] = codec as u8;
         header[5] = 1;
         header[8..16].copy_from_slice(&(raw.len() as u64).to_le_bytes());
         header[16..24].copy_from_slice(&(payload.len() as u64).to_le_bytes());
-        header[24..28].copy_from_slice(&crc32c::crc32c(&raw).to_le_bytes());
+        header[24..28].copy_from_slice(&checksum.to_le_bytes());
         self.output.write_all(&header)?;
         self.output.write_all(&payload)?;
         let length = FRAME_SIZE
@@ -335,8 +365,27 @@ pub fn write_dataset<W: Write>(output: W, dataset: &Dataset, options: &EncodeOpt
         "chunk limits must be positive"
     );
     let mut writer = Writer::new(output, codec::metadata(dataset, options)?, options.clone())?;
-    // Preserve each layer's row order. Chunk-local arcs can be shared among layers
-    // through Writer::write_chunk; this convenience writer emits one layer per chunk.
+    if options.partition != crate::Partition::Sequential {
+        let mut plan = Vec::with_capacity(dataset.layers.iter().map(|l| l.features.len()).sum());
+        for (id, layer) in dataset.layers.iter().enumerate() {
+            plan.extend(
+                layer
+                    .features
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| crate::spatial::Row::new(id as u32, i as u64, f)),
+            );
+        }
+        crate::spatial::order(&mut plan, options.partition, dataset.layers.len());
+        let records = plan.into_iter().map(|r| {
+            Ok((
+                r.layer,
+                dataset.layers[r.layer as usize].features[r.offset as usize].clone(),
+                0,
+            ))
+        });
+        return write_records(writer, options, records);
+    }
     for (layer_id, layer) in dataset.layers.iter().enumerate() {
         let mut start = 0;
         while start < layer.features.len() {
@@ -367,6 +416,61 @@ pub fn write_dataset<W: Write>(output: W, dataset: &Dataset, options: &EncodeOpt
     }
     writer.finish()
 }
+pub(crate) fn write_records<W: Write>(
+    mut writer: Writer<W>,
+    options: &EncodeOptions,
+    records: impl Iterator<Item = Result<(u32, Feature, usize)>>,
+) -> Result<W> {
+    let mut rows = vec![0; writer.metadata.layers.len()];
+    let mut groups = BTreeMap::<u32, Vec<Feature>>::new();
+    let (mut count, mut coords, mut bytes) = (0, 0, 0usize);
+    for record in records {
+        let (id, f, size) = record?;
+        let n = f.geometry.as_ref().map_or(0, Geometry::coordinate_count);
+        ensure!(
+            n <= options.chunk_coordinates,
+            "one feature exceeds chunk coordinate budget"
+        );
+        if count > 0
+            && (count >= options.chunk_features
+                || n > options.chunk_coordinates - coords
+                || bytes.saturating_add(size) > options.limits.max_proto_bytes / 2
+                || (options.partition != crate::Partition::Spatial && !groups.contains_key(&id)))
+        {
+            flush(&mut writer, &mut groups, &mut rows)?;
+            (count, coords, bytes) = (0, 0, 0);
+        }
+        groups.entry(id).or_default().push(f);
+        count += 1;
+        coords += n;
+        bytes += size;
+    }
+    if count > 0 {
+        flush(&mut writer, &mut groups, &mut rows)?;
+    }
+    writer.finish()
+}
+fn flush<W: Write>(
+    writer: &mut Writer<W>,
+    groups: &mut BTreeMap<u32, Vec<Feature>>,
+    rows: &mut [u64],
+) -> Result<()> {
+    let inputs: Vec<_> = groups
+        .iter()
+        .map(|(id, features)| ChunkInput {
+            layer_id: *id,
+            row_start: rows[*id as usize],
+            features,
+        })
+        .collect();
+    writer.write_batch(&inputs)?;
+    for (id, features) in groups.iter() {
+        rows[*id as usize] += features.len() as u64;
+    }
+    groups.clear();
+    Ok(())
+}
+
 struct BoundedVec {
     bytes: Vec<u8>,
     max: usize,
@@ -415,6 +519,7 @@ pub struct Reader<R: Read + Seek> {
     index: proto::ChunkIndex,
     limits: Limits,
     file_len: u64,
+    tree: std::sync::OnceLock<crate::spatial::PackedTree>,
 }
 impl<R: Read + Seek> Reader<R> {
     pub fn open(mut source: R, limits: Limits) -> Result<Self> {
@@ -508,6 +613,7 @@ impl<R: Read + Seek> Reader<R> {
             index,
             limits,
             file_len,
+            tree: Default::default(),
         })
     }
     pub fn metadata(&self) -> &proto::DatasetMetadata {
@@ -691,21 +797,11 @@ impl<R: Read + Seek> Reader<R> {
             bbox.iter().all(|v| v.is_finite()) && bbox[0] <= bbox[2] && bbox[1] <= bbox[3],
             "invalid query bbox"
         );
+        let entries = &self.index.entries;
         Ok(self
-            .index
-            .entries
-            .iter()
-            .enumerate()
-            .filter_map(|(i, e)| {
-                let b = e.bbox.as_ref()?;
-                let min_x = b.min[0];
-                let max_x = b.max[0];
-                let min_y = b.min[1];
-                let max_y = b.max[1];
-                (min_x <= bbox[2] && max_x >= bbox[0] && min_y <= bbox[3] && max_y >= bbox[1])
-                    .then_some(i)
-            })
-            .collect())
+            .tree
+            .get_or_init(|| crate::spatial::PackedTree::build(entries))
+            .query(entries, bbox))
     }
     /// Empty dataset context for streaming consumers, preserving schema and CRS.
     pub fn dataset_skeleton(&self) -> Result<Dataset> {

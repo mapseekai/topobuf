@@ -15,6 +15,7 @@ pub enum MessageKind {
     Ids,
     Property,
     Geometry,
+    PointArray,
     Chunk,
     Index,
     Entry,
@@ -33,7 +34,8 @@ fn child(kind: MessageKind, field: u64) -> Option<MessageKind> {
         (Chunk, 4) => Some(Arcs),
         (Chunk, 5) => Some(Layer),
         (Layer, 4) => Some(Ids),
-        (Layer, 10..=15) => Some(Geometry),
+        (Layer, 10 | 11) => Some(PointArray),
+        (Layer, 12..=15) => Some(Geometry),
         (Layer, 20) => Some(Property),
         (Layer, 21) => Some(Bbox),
         (Index, 1) => Some(Entry),
@@ -70,6 +72,8 @@ fn scan(
     depth: usize,
     budget: &mut usize,
     limits: &Limits,
+    base: usize,
+    ranges: &mut Option<Vec<std::ops::Range<usize>>>,
 ) -> Result<()> {
     ensure!(depth <= limits.max_depth, "protobuf nesting limit exceeded");
     charge(budget, 512, limits)?;
@@ -98,13 +102,21 @@ fn scan(
                 let end = pos.checked_add(len).context("protobuf length overflow")?;
                 let payload = bytes.get(pos..end).context("truncated protobuf field")?;
                 if let Some(next) = child(kind, tag >> 3) {
-                    scan(payload, next, depth + 1, budget, limits)?;
+                    scan(payload, next, depth + 1, budget, limits, base + pos, ranges)?;
                 } else {
                     charge(
                         budget,
                         len.checked_mul(16).context("wire allocation overflow")?,
                         limits,
                     )?;
+                }
+                if matches!(kind, MessageKind::Arcs | MessageKind::PointArray) && tag >> 3 == 3 {
+                    if let Some(ranges) = ranges {
+                        ensure!(len.is_multiple_of(8), "misaligned packed coordinates");
+                        if len >= 16 {
+                            ranges.push(base + pos..base + end);
+                        }
+                    }
                 }
                 pos = end;
             }
@@ -121,6 +133,41 @@ pub fn preflight(bytes: &[u8], kind: MessageKind, limits: &Limits) -> Result<usi
         "protobuf payload size limit exceeded",
     )?;
     let mut budget = bytes.len();
-    scan(bytes, kind, 0, &mut budget, limits)?;
+    scan(bytes, kind, 0, &mut budget, limits, 0, &mut None)?;
     Ok(budget)
+}
+
+// Transpose only the bytes of packed coordinate words. Tags, offsets, properties
+// and bounds stay in place. Fixed tiles bound scratch space even on wasm32.
+pub(crate) fn shuffle_coordinates(bytes: &mut [u8], limits: &Limits, inverse: bool) -> Result<()> {
+    let mut ranges = Some(Vec::new());
+    let mut budget = bytes.len();
+    scan(
+        bytes,
+        MessageKind::Chunk,
+        0,
+        &mut budget,
+        limits,
+        0,
+        &mut ranges,
+    )?;
+    let mut scratch = [0u8; 8192];
+    for range in ranges.unwrap() {
+        for tile in bytes[range].chunks_mut(scratch.len()) {
+            let count = tile.len() / 8;
+            scratch[..tile.len()].copy_from_slice(tile);
+            for lane in 0..8 {
+                for i in 0..count {
+                    let a = 8 * i + lane;
+                    let b = lane * count + i;
+                    if inverse {
+                        tile[a] = scratch[b];
+                    } else {
+                        tile[b] = scratch[a];
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }

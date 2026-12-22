@@ -1,6 +1,6 @@
 # TopoBuf 0.2 Wire Format
 
-状态：参考实现草案。扩展名 `.topobuf`；wire version `0.2`，crate version `0.2.2`。本文件与 `proto/topobuf.proto` 共同定义当前实现。与早期对话草案存在明确修正，见 CHANGELOG。
+状态：参考实现草案。扩展名 `.topobuf`；wire version `0.2`，crate version `0.3.0-alpha.1`。本文件与 `crates/topobuf/proto/topobuf.proto` 共同定义当前实现。与早期对话草案存在明确修正，见 CHANGELOG。
 
 文中的 MUST 表示必须，SHOULD 表示推荐。本文件与 schema 共同定义有效文件；结构歧义应在规范与实现之间核对后处理。
 
@@ -176,7 +176,7 @@ ChunkIndex 的 bbox MUST 与 Chunk.bbox 一致。读取并解码块时验证包�
 | Offset | Size | 含义 |
 |---:|---:|---|
 | 0 | 4 | ASCII TCHK |
-| 4 | 1 | codec：0 none，1 gzip，2 Brotli，3 Zstd |
+| 4 | 1 | codec：0 none，1 gzip，2 Brotli，3 Zstd，4 ShuffleZstd（可选扩展） |
 | 5 | 1 | flags=1 |
 | 6 | 2 | reserved=0 |
 | 8 | 8 | 解压后的 protobuf 长度 |
@@ -188,7 +188,27 @@ ChunkIndex 的 bbox MUST 与 Chunk.bbox 一致。读取并解码块时验证包�
 
 CRC32C 使用 Castagnoli 标准结果；"123456789" 的结果为 0xe3069283。**结果 0 是有效校验值，仍按正常 CRC 结果验证。** Metadata、Chunk、Index 三处校验均必须验证。内容来源认证由应用安全机制负责。
 
+### 9.1 ShuffleZstd 可逆压缩扩展
+
+帧 codec 4 先对已序列化的 Chunk 做字节重排，再使用 Zstd 压缩。仅处理下列路径中 wire type 2 的 packed fixed64 字段，每次出现单独处理。字段长度必须为 8 的倍数。
+
+- Chunk.arcs.coordinates（4 → 3）
+- Chunk.layers.points.coordinates（5 → 10 → 3）
+- Chunk.layers.multipoints.coordinates（5 → 11 → 3）
+
+从每个字段的第一个数据字节开始，每 1024 个标量为一组，最后一组使用实际剩余标量数。设组内标量数为 N，编码时令 `out[j*N+i] = in[8*i+j]`，其中 `0 ≤ i < N`、`0 ≤ j < 8`。其余字节原样保留，包括标签、长度、包围盒和属性。解码先解压，再执行逆置换。原始长度和 CRC32C 均以**重排前**的 Chunk Protobuf 为准。坐标仍是 FLOAT64_BITS。
+
+写入策略 `auto-zstd` 对同一块分别尝试 codec 3 和 4，输出较短的帧，长度相同时选择 3。策略本身不占用线格式编号，同一文件可混用两种帧。
+
+文件头和块目录沿用 wire 0.2。旧读取器会在读取 codec 4 帧时拒绝未知 codec。需要旧读取器兼容时使用默认 Zstd。
+
 ## 10. Index 与 Footer
+
+Rust Reader 和浏览器 SDK 首次查询时按目录顺序构建内存索引，每 16 个连续块合并为一个 XY 包围盒，递归合并直到顶层最多 16 个节点。无范围的块不参与合并。查询按文件顺序返回与视口相交的候选块，仍需调用方按要素精筛。目录仍整体加载，文件中没有额外的树节点。
+
+高层写入器默认使用 `spatial`。它根据所有图层的要素 XY 包围盒中心范围，每轴生成 16 位排序键，X 占偶数位，Y 占奇数位。相同 Morton 键按图层编号和图层内输入顺序排列，NULL 和 EMPTY 排在末尾。`layer` 对各图层单独计算范围和排序。`sequential` 按图层内输入顺序写入。后两种模式均在切换图层时开始新块。
+
+写入器按要素数和坐标数切块，超过编码预算时可进一步拆分。每块内按图层组织行批次，共用一张 Arc 表。只有同块且坐标位完全相同的路径片段才能共享，允许方向相反。分块不裁切几何。排序键不参与坐标写入，显式 ID 与属性随要素移动，隐式行号按新顺序分配。分块策略不写入文件，读取器沿用 0.2 布局。底层 `Writer::write_chunk` 仍由调用方决定分块。
 
 所有 Chunk 紧邻排列，其后为未压缩的 ChunkIndex protobuf，再后为24字节 Footer。
 
@@ -203,7 +223,7 @@ Index entry 的 offset 为 TCHK header 文件绝对起点，length 为32+stored 
 
 必须满足 `index_offset + index_length = file_length - 24`，使用 checked arithmetic。Footer 为文件的最终 24 字节。
 
-Index 为线性 Chunk BBox 表，查询时间 O(Chunk 数量)。原生 Reader 通过 `Read + Seek` 读取单块；浏览器 TypeScript SDK 将文件偏移映射为 HTTP Range 或 Blob 分段读取。
+磁盘目录按文件顺序存放各块包围盒。首次查询构建内存索引的时间为 O(N)，N 为块数。后续查询可跳过范围不相交的子树，最坏情况下仍需检查全部块。原生 Reader 通过 `Read + Seek` 读取单块；浏览器 TypeScript SDK 将文件偏移映射为 HTTP Range 或 Blob 分段读取。
 
 ## 11. 校验和兼容
 
@@ -227,7 +247,7 @@ Reader::open 校验头尾、版本、元数据、索引范围与 CRC。Reader::r
 
 ## 12. Schema 与参考资料
 
-完整可编译 schema 为仓库 `proto/topobuf.proto`。构建时生成 Rust bindings；协议字段以该单一来源为准。
+完整可编译 schema 为仓库 `crates/topobuf/proto/topobuf.proto`。构建时生成 Rust bindings；协议字段以该单一来源为准。
 
 参考模型与编码定义：
 - TopoJSON specification: https://github.com/topojson/topojson-specification

@@ -1,0 +1,332 @@
+{
+  "runs": [
+    {
+      "version": "after",
+      "source": "nd",
+      "dataset": "features",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 6.898,
+      "rss_kib": 95704,
+      "spool": 108149801,
+      "bytes": 49524657,
+      "sha256": "c4472127c7b1346c4b6fd15ef44cd859b122a7b50365600b63abed911ff66e79"
+    },
+    {
+      "version": "after",
+      "source": "nd",
+      "dataset": "segments",
+      "mode": "layer",
+      "rep": 1,
+      "seconds": 14.234,
+      "rss_kib": 128016,
+      "spool": 225486078,
+      "bytes": 34619278,
+      "sha256": "92f78c8947c6c8dc1ab70f9739644aade40197707ad153d2dbea88fa92f9d2c6"
+    },
+    {
+      "version": "after",
+      "source": "nd",
+      "dataset": "segments",
+      "mode": "sequential",
+      "rep": 1,
+      "seconds": 15.277,
+      "rss_kib": 132792,
+      "spool": 225486078,
+      "bytes": 34777592,
+      "sha256": "45a3ddfb89e7d1740b8756b3eeeb54aeb61aaf33cd4801f26fca9631eb4319fb"
+    },
+    {
+      "version": "after",
+      "source": "nd",
+      "dataset": "segments",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 12.61,
+      "rss_kib": 47256,
+      "spool": 225486078,
+      "bytes": 34882684,
+      "sha256": "626636680722a08e96615e1c317631df144e15be9cfe743cd141725d7e0d6d2e"
+    },
+    {
+      "version": "after",
+      "source": "nd",
+      "dataset": "ten",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 49.743,
+      "rss_kib": 34856,
+      "spool": 883042267,
+      "bytes": 124997435,
+      "sha256": "ba74880094eb6816e656c5d940224dbb08e5bfc57477f75ced3bf2c76adf6a0e"
+    },
+    {
+      "version": "after",
+      "source": "pg",
+      "dataset": "features",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 7.19,
+      "rss_kib": 96020,
+      "spool": 108149801,
+      "bytes": 49524669,
+      "sha256": "cfd181cc500f22b6c50bafae442609604260a62fcaa0ec81ff029ee4444f630f"
+    },
+    {
+      "version": "after",
+      "source": "pg",
+      "dataset": "segments",
+      "mode": "layer",
+      "rep": 1,
+      "seconds": 17.041,
+      "rss_kib": 133244,
+      "spool": 225486078,
+      "bytes": 34619290,
+      "sha256": "8b92698b46ec1775ed75bca7bf5a57cdbc8c7573cfc74a7cbc41a8ecee555b08"
+    },
+    {
+      "version": "after",
+      "source": "pg",
+      "dataset": "segments",
+      "mode": "sequential",
+      "rep": 1,
+      "seconds": 19.908,
+      "rss_kib": 134176,
+      "spool": 225486078,
+      "bytes": 34777604,
+      "sha256": "dd27294a0f2b230657573c5d0294596ad5736c177fe65dd9d6ae438d689dad4e"
+    },
+    {
+      "version": "after",
+      "source": "pg",
+      "dataset": "segments",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 16.833,
+      "rss_kib": 49652,
+      "spool": 225486078,
+      "bytes": 34882696,
+      "sha256": "0b5aca987a167833ad7e0c5c39ed3b6f88f60cd75dea5bfda983749e64d55ad7"
+    },
+    {
+      "version": "after",
+      "source": "pg",
+      "dataset": "ten",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 69.729,
+      "rss_kib": 37860,
+      "spool": 883042267,
+      "bytes": 124997447,
+      "sha256": "a1323c9d12677bed560005abcd3b0e7e6ccc031a5903f649822ee0b89d95f90e"
+    },
+    {
+      "version": "before",
+      "source": "nd",
+      "dataset": "features",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 7.702,
+      "rss_kib": 96384,
+      "spool": 111484917,
+      "bytes": 49524657,
+      "sha256": "c4472127c7b1346c4b6fd15ef44cd859b122a7b50365600b63abed911ff66e79"
+    },
+    {
+      "version": "before",
+      "source": "nd",
+      "dataset": "segments",
+      "mode": "layer",
+      "rep": 1,
+      "seconds": 20.041,
+      "rss_kib": 172584,
+      "spool": 265385757,
+      "bytes": 34619278,
+      "sha256": "92f78c8947c6c8dc1ab70f9739644aade40197707ad153d2dbea88fa92f9d2c6"
+    },
+    {
+      "version": "before",
+      "source": "nd",
+      "dataset": "segments",
+      "mode": "sequential",
+      "rep": 1,
+      "seconds": 19.199,
+      "rss_kib": 169852,
+      "spool": 265385757,
+      "bytes": 34777592,
+      "sha256": "45a3ddfb89e7d1740b8756b3eeeb54aeb61aaf33cd4801f26fca9631eb4319fb"
+    },
+    {
+      "version": "before",
+      "source": "nd",
+      "dataset": "segments",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 18.533,
+      "rss_kib": 87364,
+      "spool": 265385757,
+      "bytes": 34882684,
+      "sha256": "626636680722a08e96615e1c317631df144e15be9cfe743cd141725d7e0d6d2e"
+    },
+    {
+      "version": "before",
+      "source": "nd",
+      "dataset": "ten",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 84.583,
+      "rss_kib": 338124,
+      "spool": 1173042267,
+      "bytes": 124997435,
+      "sha256": "ba74880094eb6816e656c5d940224dbb08e5bfc57477f75ced3bf2c76adf6a0e"
+    },
+    {
+      "version": "before",
+      "source": "pg",
+      "dataset": "features",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 8.27,
+      "rss_kib": 96936,
+      "spool": 111484917,
+      "bytes": 49524669,
+      "sha256": "cfd181cc500f22b6c50bafae442609604260a62fcaa0ec81ff029ee4444f630f"
+    },
+    {
+      "version": "before",
+      "source": "pg",
+      "dataset": "segments",
+      "mode": "layer",
+      "rep": 1,
+      "seconds": 25.566,
+      "rss_kib": 171296,
+      "spool": 265385757,
+      "bytes": 34619290,
+      "sha256": "8b92698b46ec1775ed75bca7bf5a57cdbc8c7573cfc74a7cbc41a8ecee555b08"
+    },
+    {
+      "version": "before",
+      "source": "pg",
+      "dataset": "segments",
+      "mode": "sequential",
+      "rep": 1,
+      "seconds": 23.195,
+      "rss_kib": 171912,
+      "spool": 265385757,
+      "bytes": 34777604,
+      "sha256": "dd27294a0f2b230657573c5d0294596ad5736c177fe65dd9d6ae438d689dad4e"
+    },
+    {
+      "version": "before",
+      "source": "pg",
+      "dataset": "segments",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 25.316,
+      "rss_kib": 89308,
+      "spool": 265385757,
+      "bytes": 34882696,
+      "sha256": "0b5aca987a167833ad7e0c5c39ed3b6f88f60cd75dea5bfda983749e64d55ad7"
+    },
+    {
+      "version": "before",
+      "source": "pg",
+      "dataset": "ten",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 106.747,
+      "rss_kib": 342768,
+      "spool": 1173042267,
+      "bytes": 124997447,
+      "sha256": "a1323c9d12677bed560005abcd3b0e7e6ccc031a5903f649822ee0b89d95f90e"
+    },
+    {
+      "version": "final",
+      "source": "nd",
+      "dataset": "ten",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 55.667,
+      "rss_kib": 34144,
+      "spool": 883042267,
+      "bytes": 124997435,
+      "sha256": "ba74880094eb6816e656c5d940224dbb08e5bfc57477f75ced3bf2c76adf6a0e"
+    },
+    {
+      "version": "final",
+      "source": "pg",
+      "dataset": "ten",
+      "mode": "spatial",
+      "rep": 1,
+      "seconds": 77.151,
+      "rss_kib": 38180,
+      "spool": 883042267,
+      "bytes": 124997447,
+      "sha256": "a1323c9d12677bed560005abcd3b0e7e6ccc031a5903f649822ee0b89d95f90e"
+    }
+  ],
+  "frame_checks": [
+    {
+      "dataset": "features",
+      "mode": "spatial",
+      "sha256_frames": "c0bbbe0093f6e92d708767fd3555a3cff7f43a4362b3ca99486e5912620d760c",
+      "chunks": 24,
+      "layers": {
+        "default/MultiPolygon": 811,
+        "default/Polygon": 17276,
+        "default/LineString": 86116,
+        "default/Point": 9316,
+        "default/MultiLineString": 1485
+      }
+    },
+    {
+      "dataset": "segments",
+      "mode": "layer",
+      "sha256_frames": "ae94938181f13aa12e0a3830d3b41555c5930f3571ad92c4a7dbf0bfdb270945",
+      "chunks": 143,
+      "layers": {
+        "default/LineString": 1371067,
+        "default/Point": 1974,
+        "default/Polygon": 1346,
+        "default/MultiPolygon": 9,
+        "default/MultiLineString": 1455
+      }
+    },
+    {
+      "dataset": "segments",
+      "mode": "sequential",
+      "sha256_frames": "dc85c68d913f25b8026e48ef1e54a4838d7dc3fce2d7ccbd09ad68dc3a0d7bdb",
+      "chunks": 143,
+      "layers": {
+        "default/LineString": 1371067,
+        "default/Point": 1974,
+        "default/Polygon": 1346,
+        "default/MultiPolygon": 9,
+        "default/MultiLineString": 1455
+      }
+    },
+    {
+      "dataset": "segments",
+      "mode": "spatial",
+      "sha256_frames": "d506656c1560c43435eba2781132c46100ada2ec70609f09156860edeb62c30e",
+      "chunks": 138,
+      "layers": {
+        "default/LineString": 1371067,
+        "default/Point": 1974,
+        "default/Polygon": 1346,
+        "default/MultiPolygon": 9,
+        "default/MultiLineString": 1455
+      }
+    },
+    {
+      "dataset": "ten",
+      "mode": "spatial",
+      "sha256_frames": "797ac9bdb6ca775b4f671fe726e9cea7effe1f0563d743cfa2f0854d6ff95335",
+      "chunks": 1000,
+      "layers": {
+        "default/LineString": 5000000,
+        "default/Point": 5000000
+      }
+    }
+  ]
+}

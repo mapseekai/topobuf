@@ -11,7 +11,7 @@ export function fixtureServer(root: string): Plugin {
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify(requests.filter(x => x.token === url.searchParams.get('token')))); return;
       }
-      const match = /^\/data\/(none|gzip|brotli|zstd|empty|xy)\.topobuf$/.exec(url.pathname);
+      const match = /^\/data\/(none|gzip|brotli|zstd|shuffle-zstd|empty|xy|joint)\.topobuf$/.exec(url.pathname);
       if (!match) { next(); return; }
       let bytes = readFileSync(resolve(root, `tests/browser/fixtures/${match[1]}.topobuf`));
       const mode = url.searchParams.get('mode'); const range = String(req.headers.range ?? '');

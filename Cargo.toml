@@ -3,9 +3,11 @@ members = ["crates/topobuf", "crates/topobuf-cli", "crates/topobuf-postgis", "cr
 resolver = "2"
 
 [workspace.package]
-version = "0.2.2"
+version = "0.3.0-alpha.1"
 edition = "2021"
 rust-version = "1.92"
+license = "Apache-2.0"
+repository = "https://github.com/mapseekai/topobuf"
 publish = false
 
 [workspace.dependencies]
@@ -15,7 +17,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "arbitrary_precisio
 prost = "0.14"
 hex = "0.4"
 tempfile = "3"
-topobuf = { path = "crates/topobuf" }
+topobuf = { path = "crates/topobuf", version = "=0.3.0-alpha.1" }
 
 [profile.release]
 lto = "thin"
