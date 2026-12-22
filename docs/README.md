@@ -1,27 +1,33 @@
 # TopoBuf 文档
 
-TopoBuf 0.3.0-alpha.1（wire 0.2）的文档按使用场景分为四类。
+TopoBuf `0.3.0-alpha.1`（wire `0.2`）文档按读者任务分为四类。首次接触项目请先看 [README.zh-CN.md](../README.zh-CN.md) 或 [README.md](../README.md)。
 
-## 使用与接入
+## 开始使用
 
-- [命令行示例](CLI.md)（中英双语，解压预览包后的 `encode`、`inspect`、`decode`、`validate` 用法）
-- [转换与接入](CONVERSIONS.md)（WKB/EWKB、NDJSON、GeoJSON、TopoJSON、PostGIS 和 Rust API）
-- [浏览器运行时（中文）](BROWSER.md)（TS/WASM 解码、TypedArray 所有权、HTTP Range 与 Worker 部署）
-- [Read a viewport in the browser（English）](BROWSER.en.md)（快速构建与按视口请求分块）
+| 文档 | 内容 |
+| --- | --- |
+| [命令行示例](CLI.md) | 预览包解压后的 `encode`、`inspect`、`decode`、`validate` 常用命令（中英分节） |
+| [转换与接入](CONVERSIONS.md) | WKB/EWKB、NDJSON、GeoJSON、TopoJSON、PostGIS 接入规则与 Rust API 用法 |
+| [浏览器运行时（中文）](BROWSER.md) | TS/WASM 架构、TypedArray 所有权、HTTP Range 部署与 Worker 池配置 |
+| [Read a viewport in the browser（English）](BROWSER.en.md) | 浏览器快速构建与按视口请求分块 |
 
 ## 协议与架构
 
-- [wire 0.2 格式规范](FORMAT.md)（字段布局、坐标位模式、Arc 引用、ShuffleZstd 与校验规则）
-- [架构与资源管理](ARCHITECTURE.md)（执行路径、外部排序、16 叉内存索引、预算与默认上限）
+| 文档 | 内容 |
+| --- | --- |
+| [wire 0.2 格式规范](FORMAT.md) | 二进制头尾、帧结构、坐标位模式、Arc 引用、ShuffleZstd 与校验规则 |
+| [架构与资源管理](ARCHITECTURE.md) | crate 职责、编码路径、外部排序、16 叉索引、内存边界与默认预算 |
 
 ## 性能基准
 
-- [基准报告总览](benchmarks/README.md)（汇总 `0.3.0-alpha.1` 空间排序、分块、外部排序及 `0.2.2` building/LUCC 五格式对比）
+| 文档 | 内容 |
+| --- | --- |
+| [基准报告总览](benchmarks/README.md) | `0.3.0-alpha.1` 空间排序、分块、外部排序及 `0.2.2` building/LUCC 五格式对比 |
 
-## 测试与构建
+## 测试与发布
 
-- [测试与复现](TESTING.md)（Rust 回归、PostGIS 集成、浏览器 Playwright 测试与基准脚本入口）
-- [构建本地预览包（中文）](PREVIEW.zh-CN.md) 与 [Build a local preview（English）](PREVIEW.md)
-- [版本变更](../CHANGELOG.md)
-
-首次使用请看 [README.zh-CN.md](../README.zh-CN.md) 或 [README.md](../README.md)。
+| 文档 | 内容 |
+| --- | --- |
+| [测试与复现](TESTING.md) | 静态检查、Rust 单测与集成测试、PostGIS 实库、Playwright 与基准脚本入口 |
+| [构建本地预览包（中文）](PREVIEW.zh-CN.md) / [English](PREVIEW.md) | 本地打包、SHA256 校验与离线安装说明 |
+| [更新日志](../CHANGELOG.md) | 按 Keep a Changelog 分层的版本变更记录 |

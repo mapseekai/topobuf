@@ -1,8 +1,8 @@
 # TopoBuf CLI 0.3.0-alpha.1
 
-## Read the sample
+## 中文说明
 
-Extract the archive into a fresh directory and run the commands below inside it. On Windows, invoke `./topobuf.exe`. The Linux binary requires glibc and OpenSSL 3.
+将预览包解压到空目录，在目录内运行以下命令。Windows 请把 `./topobuf` 换为 `./topobuf.exe`。Linux 二进制依赖 glibc 与 OpenSSL 3。
 
 ```sh
 ./topobuf --version
@@ -12,17 +12,23 @@ Extract the archive into a fresh directory and run the commands below inside it.
 ./topobuf validate local.topobuf
 ```
 
-The sample contains two adjacent polygons, so validation reports two features in one chunk. Existing output files stay untouched unless you pass `--force`.
+示例数据包含两个相邻多边形，`inspect --verify` 应输出一个块、两个要素。命令默认不覆盖已有输出文件，确认覆盖时显式添加 `--force`。
 
-The default `--partition spatial` groups nearby features across layers. Pass `--partition layer` for independent per-layer spatial ordering, or `--partition sequential` to keep input order within each layer. Either sorting mode changes row numbers. Stick with the default Zstd compression if a 0.2.2 reader must open the file, since 0.2.2 rejects codec 4 frames.
+- `--partition spatial`（默认）跨图层按 XY Morton 键聚拢相邻要素。
+- `--partition layer` 按图层分别空间排序（兼容 `--spatial-sort`）。
+- `--partition sequential` 保留各层输入顺序。两种排序模式都会改变行号，请用显式 ID 追踪要素。
+- `--compression auto-zstd` 逐块对比 Zstd 与字节重排 Zstd（codec `4`）并取较小者。若接收端使用 `0.2.2` 读取器，请保留默认 Zstd，因为旧读取器无法读取 codec `4` 帧。
 
-## 读取示例
+## English instructions
 
-将压缩包解压到新目录，并在该目录执行上面的命令。Windows 上使用 `./topobuf.exe`，Linux 二进制依赖 glibc 和 OpenSSL 3。
+Extract the archive into an empty directory and run the commands above from that directory. On Windows, invoke `./topobuf.exe`. The Linux binary requires glibc and OpenSSL 3.
 
-`inspect --verify` 会校验全部块。示例包含两个相邻多边形，校验结果应为一个块、两个要素。命令默认不覆盖已有文件，确认要覆盖时再加 `--force`。
+The bundled sample holds two adjacent polygons, so `inspect --verify` reports one chunk and two features. Existing output files stay untouched unless you pass `--force`.
 
-默认的 `--partition spatial` 会把不同图层的相邻要素聚到一起。`--partition layer` 按图层分别做空间排序，`--partition sequential` 则保留各层输入顺序，但空间排序会改变行号。如果接收端仍在使用 0.2.2 读取器，请保留默认 Zstd 压缩，因为 0.2.2 无法读取编号为 4 的压缩帧。
+- `--partition spatial` (default) groups nearby features across all layers by XY Morton key.
+- `--partition layer` sorts each layer independently (alias `--spatial-sort`).
+- `--partition sequential` preserves input order inside each layer. Both spatial modes change row numbers, so use explicit feature IDs when order matters.
+- `--compression auto-zstd` picks the smaller of Zstd and byte-shuffled Zstd (codec `4`) for each chunk. Keep the default Zstd codec if a `0.2.2` reader must open the file, since `0.2.2` rejects codec `4` frames.
 
 ## License
 

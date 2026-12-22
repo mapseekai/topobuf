@@ -247,14 +247,14 @@ Rust Reader 和浏览器 SDK 首次做空间查询时，会按目录顺序在内
 
 ## 12. Schema 与参考资料
 
-完整可编译的 schema 在仓库 [`crates/topobuf/proto/topobuf.proto`](../crates/topobuf/proto/topobuf.proto) 中，构建时会生成 Rust 绑定，协议字段以该文件为唯一来源。
+完整可编译的 schema 位于 [`crates/topobuf/proto/topobuf.proto`](../crates/topobuf/proto/topobuf.proto)，对应的 Rust 绑定已预先生成并签入 [`crates/topobuf/src/proto.rs`](../crates/topobuf/src/proto.rs)。协议字段以 `.proto` 文件为唯一来源。
 
 参考资料：
 
-- TopoJSON specification: https://github.com/topojson/topojson-specification
-- Rust `f64` `to_bits`/`from_bits`: https://doc.rust-lang.org/std/primitive.f64.html
-- Protobuf wire format: https://protobuf.dev/programming-guides/encoding/
-- WKB / EWKB / ISO WKB: https://libgeos.org/specifications/wkb/
-- PostGIS EWKB: https://postgis.net/docs/ST_AsEWKB.html
+- [TopoJSON 规范](https://github.com/topojson/topojson-specification)
+- [Rust `f64` `to_bits`/`from_bits`](https://doc.rust-lang.org/std/primitive.f64.html)
+- [Protobuf 编码规范](https://protobuf.dev/programming-guides/encoding/)
+- [GEOS WKB / EWKB / ISO WKB](https://libgeos.org/specifications/wkb/)
+- [PostGIS `ST_AsEWKB`](https://postgis.net/docs/ST_AsEWKB.html)
 
 TopoBuf 文件需要由专用 Reader 解码，再通过转换适配器输出为其他格式。实测空间占用和转换结果见 [基准报告总览](benchmarks/README.md)。
