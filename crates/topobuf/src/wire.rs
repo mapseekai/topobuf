@@ -1,9 +1,12 @@
 //! Allocation preflight for known protobuf message trees before prost decoding.
-use crate::{Limits, Result};
-use anyhow::{bail, ensure, Context};
 
-#[derive(Clone, Copy)]
-pub enum MessageKind {
+use crate::{
+    Limits, Result,
+    error::{ResultExt, bail, ensure},
+};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum MessageKind {
     Metadata,
     Crs,
     Bbox,
@@ -21,28 +24,35 @@ pub enum MessageKind {
     Entry,
     Map,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShuffleDirection {
+    Forward,
+    Inverse,
+}
+
 fn child(kind: MessageKind, field: u64) -> Option<MessageKind> {
-    use MessageKind::*;
     match (kind, field) {
-        (Metadata, 4) => Some(Crs),
-        (Metadata, 5) => Some(Bbox),
-        (Metadata, 6) => Some(Map),
-        (Metadata, 7) => Some(Schema),
-        (Schema, 6) => Some(PropertySchema),
-        (Chunk, 2) => Some(Bbox),
-        (Chunk, 3) => Some(Strings),
-        (Chunk, 4) => Some(Arcs),
-        (Chunk, 5) => Some(Layer),
-        (Layer, 4) => Some(Ids),
-        (Layer, 10 | 11) => Some(PointArray),
-        (Layer, 12..=15) => Some(Geometry),
-        (Layer, 20) => Some(Property),
-        (Layer, 21) => Some(Bbox),
-        (Index, 1) => Some(Entry),
-        (Entry, 4) => Some(Bbox),
+        (MessageKind::Metadata, 4) => Some(MessageKind::Crs),
+        (MessageKind::Metadata, 5) | (MessageKind::Chunk, 2) | (MessageKind::Entry, 4) => {
+            Some(MessageKind::Bbox)
+        }
+        (MessageKind::Metadata, 6) => Some(MessageKind::Map),
+        (MessageKind::Metadata, 7) => Some(MessageKind::Schema),
+        (MessageKind::Schema, 6) => Some(MessageKind::PropertySchema),
+        (MessageKind::Chunk, 3) => Some(MessageKind::Strings),
+        (MessageKind::Chunk, 4) => Some(MessageKind::Arcs),
+        (MessageKind::Chunk, 5) => Some(MessageKind::Layer),
+        (MessageKind::Layer, 4) => Some(MessageKind::Ids),
+        (MessageKind::Layer, 10 | 11) => Some(MessageKind::PointArray),
+        (MessageKind::Layer, 12..=15) => Some(MessageKind::Geometry),
+        (MessageKind::Layer, 20) => Some(MessageKind::Property),
+        (MessageKind::Layer, 21) => Some(MessageKind::Bbox),
+        (MessageKind::Index, 1) => Some(MessageKind::Entry),
         _ => None,
     }
 }
+
 fn varint(bytes: &[u8], pos: &mut usize) -> Result<u64> {
     let mut v = 0u64;
     for i in 0..10 {
@@ -56,6 +66,7 @@ fn varint(bytes: &[u8], pos: &mut usize) -> Result<u64> {
     }
     bail!("overlong protobuf varint")
 }
+
 fn charge(total: &mut usize, n: usize, limits: &Limits) -> Result<()> {
     *total = total
         .checked_add(n)
@@ -66,6 +77,7 @@ fn charge(total: &mut usize, n: usize, limits: &Limits) -> Result<()> {
     )?;
     Ok(())
 }
+
 fn scan(
     bytes: &[u8],
     kind: MessageKind,
@@ -110,12 +122,13 @@ fn scan(
                         limits,
                     )?;
                 }
-                if matches!(kind, MessageKind::Arcs | MessageKind::PointArray) && tag >> 3 == 3 {
-                    if let Some(ranges) = ranges {
-                        ensure!(len.is_multiple_of(8), "misaligned packed coordinates");
-                        if len >= 16 {
-                            ranges.push(base + pos..base + end);
-                        }
+                if matches!(kind, MessageKind::Arcs | MessageKind::PointArray)
+                    && tag >> 3 == 3
+                    && let Some(ranges) = ranges
+                {
+                    ensure!(len.is_multiple_of(8), "misaligned packed coordinates");
+                    if len >= 16 {
+                        ranges.push(base + pos..base + end);
                     }
                 }
                 pos = end;
@@ -127,7 +140,7 @@ fn scan(
     Ok(())
 }
 
-pub fn preflight(bytes: &[u8], kind: MessageKind, limits: &Limits) -> Result<usize> {
+pub(crate) fn preflight(bytes: &[u8], kind: MessageKind, limits: &Limits) -> Result<usize> {
     crate::budget::require(
         bytes.len() <= limits.max_proto_bytes,
         "protobuf payload size limit exceeded",
@@ -139,8 +152,13 @@ pub fn preflight(bytes: &[u8], kind: MessageKind, limits: &Limits) -> Result<usi
 
 // Transpose only the bytes of packed coordinate words. Tags, offsets, properties
 // and bounds stay in place. Fixed tiles bound scratch space even on wasm32.
-pub(crate) fn shuffle_coordinates(bytes: &mut [u8], limits: &Limits, inverse: bool) -> Result<()> {
-    let mut ranges = Some(Vec::new());
+pub(crate) fn shuffle_coordinates(
+    bytes: &mut [u8],
+    limits: &Limits,
+    direction: ShuffleDirection,
+) -> Result<()> {
+    let mut ranges = Vec::new();
+    let mut maybe_ranges = Some(Vec::new());
     let mut budget = bytes.len();
     scan(
         bytes,
@@ -149,10 +167,13 @@ pub(crate) fn shuffle_coordinates(bytes: &mut [u8], limits: &Limits, inverse: bo
         &mut budget,
         limits,
         0,
-        &mut ranges,
+        &mut maybe_ranges,
     )?;
+    if let Some(found) = maybe_ranges {
+        ranges = found;
+    }
     let mut scratch = [0u8; 8192];
-    for range in ranges.unwrap() {
+    for range in ranges {
         for tile in bytes[range].chunks_mut(scratch.len()) {
             let count = tile.len() / 8;
             scratch[..tile.len()].copy_from_slice(tile);
@@ -160,14 +181,61 @@ pub(crate) fn shuffle_coordinates(bytes: &mut [u8], limits: &Limits, inverse: bo
                 for i in 0..count {
                     let a = 8 * i + lane;
                     let b = lane * count + i;
-                    if inverse {
-                        tile[a] = scratch[b];
-                    } else {
-                        tile[b] = scratch[a];
+                    match direction {
+                        ShuffleDirection::Inverse => tile[a] = scratch[b],
+                        ShuffleDirection::Forward => tile[b] = scratch[a],
                     }
                 }
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto;
+    use prost::Message;
+
+    #[test]
+    fn preflight_rejects_excessive_nesting_and_truncation() {
+        let msg = proto::Chunk {
+            bbox: Some(proto::BoundingBox {
+                min: vec![0.0, 0.0],
+                max: vec![1.0, 1.0],
+            }),
+            ..Default::default()
+        };
+        let bytes = msg.encode_to_vec();
+        assert!(preflight(&bytes, MessageKind::Chunk, &Limits::default()).is_ok());
+        assert!(
+            preflight(
+                &bytes[..bytes.len() - 1],
+                MessageKind::Chunk,
+                &Limits::default()
+            )
+            .is_err()
+        );
+        let shallow = Limits {
+            max_depth: 0,
+            ..Limits::default()
+        };
+        assert!(preflight(&bytes, MessageKind::Chunk, &shallow).is_err());
+    }
+
+    #[test]
+    fn unknown_protobuf_fields_can_be_skipped() {
+        let msg = proto::Chunk {
+            bbox: Some(proto::BoundingBox {
+                min: vec![0.0, 0.0],
+                max: vec![1.0, 1.0],
+            }),
+            ..Default::default()
+        };
+        let mut bytes = msg.encode_to_vec();
+        bytes.extend([0xa0, 0x06, 0x01]);
+        assert!(preflight(&bytes, MessageKind::Chunk, &Limits::default()).is_ok());
+        assert!(proto::Chunk::decode(bytes.as_slice()).is_ok());
+    }
 }

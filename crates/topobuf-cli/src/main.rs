@@ -1,7 +1,7 @@
 mod stream;
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -9,10 +9,10 @@ use std::{
     path::{Path, PathBuf},
 };
 use topobuf::{
-    self,
-    spool::{read_line_limited, Spool},
-    wkb::{self, Dialect, Endian},
-    Compression, Dataset, EncodeOptions, Feature, FeatureId, Layer, Limits, Reader,
+    Compression, Dataset, Dimensions, EncodeOptions, Feature, FeatureId, GeometryKind, Layer,
+    Limits, Reader, SpatialReference,
+    spool::{Spool, SpoolOptions, read_line_limited},
+    wkb,
 };
 
 #[derive(Parser)]
@@ -90,11 +90,11 @@ struct Encode {
     /// Explicit EPSG authority, distinct from the database-local EWKB SRID.
     #[arg(long)]
     epsg: Option<u32>,
-    #[arg(long,value_parser=clap::value_parser!(u32).range(2..=3))]
-    dimensions: Option<u32>,
+    #[arg(long, value_parser = parse_dimensions)]
+    dimensions: Option<Dimensions>,
     /// Type hint for NULL WKB records: point, multipoint, linestring, multilinestring, polygon, multipolygon.
-    #[arg(long,value_parser=parse_kind)]
-    geometry_type: Option<i32>,
+    #[arg(long)]
+    geometry_type: Option<GeometryKind>,
     #[arg(long)]
     force: bool,
     #[command(flatten)]
@@ -147,10 +147,10 @@ struct Postgis {
     layer: String,
     #[arg(long)]
     srid: Option<u32>,
-    #[arg(long,value_parser=clap::value_parser!(u32).range(2..=3))]
-    dimensions: Option<u32>,
-    #[arg(long,value_parser=parse_kind)]
-    geometry_type: Option<i32>,
+    #[arg(long, value_parser = parse_dimensions)]
+    dimensions: Option<Dimensions>,
+    #[arg(long)]
+    geometry_type: Option<GeometryKind>,
     #[arg(long, default_value_t = 1000)]
     batch_size: usize,
     /// Disable TLS explicitly. Intended for loopback/disposable integration databases.
@@ -165,16 +165,11 @@ struct Postgis {
     #[command(flatten)]
     encoding: Encoding,
 }
-fn parse_kind(s: &str) -> Result<i32, String> {
-    match s.to_ascii_lowercase().as_str() {
-        "point" => Ok(1),
-        "multipoint" => Ok(2),
-        "linestring" => Ok(3),
-        "multilinestring" => Ok(4),
-        "polygon" => Ok(5),
-        "multipolygon" => Ok(6),
-        _ => Err("unknown geometry type".into()),
-    }
+fn parse_dimensions(s: &str) -> std::result::Result<Dimensions, String> {
+    let raw: u32 = s
+        .parse()
+        .map_err(|e| format!("dimensions must be 2 or 3: {e}"))?;
+    Dimensions::try_from(raw).map_err(|e| e.to_string())
 }
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
@@ -244,27 +239,25 @@ fn run() -> Result<()> {
         }
         Command::Postgis(args) => {
             let options = args.encoding.options();
-            let source = if let Some(path) = &args.sql_file {
-                topobuf_postgis::Source::Query(String::from_utf8(read_bounded(path, 1024 * 1024)?)?)
-            } else {
-                topobuf_postgis::Source::Table {
-                    schema: args.schema,
-                    table: args.table.context("table is required")?,
-                    geometry: args.geometry,
-                    id: args.id,
-                }
-            };
-            let settings = topobuf_postgis::ExportOptions {
-                source,
-                layer: args.layer,
-                srid: args.srid,
-                dimensions: args.dimensions,
-                null_geometry_type: args.geometry_type,
-                batch_size: args.batch_size,
-                allow_plaintext: args.allow_plaintext,
-                statement_timeout_ms: args.statement_timeout_ms,
-                max_spool_bytes: args.max_spool_bytes,
-            };
+            let settings = match &args.sql_file {
+                Some(path) => topobuf_postgis::ExportOptions::query(String::from_utf8(
+                    read_bounded(path, 1024 * 1024)?,
+                )?),
+                None => topobuf_postgis::ExportOptions::table(
+                    args.schema,
+                    args.table.context("table is required")?,
+                    args.geometry,
+                    args.id,
+                ),
+            }
+            .with_layer(args.layer)
+            .with_srid(args.srid)
+            .with_dimensions(args.dimensions)
+            .with_null_geometry_type(args.geometry_type)
+            .with_batch_size(args.batch_size)
+            .with_allow_plaintext(args.allow_plaintext)
+            .with_statement_timeout_ms(args.statement_timeout_ms)
+            .with_max_spool_bytes(args.max_spool_bytes);
             atomic_output(&args.output, args.force, |file| {
                 topobuf_postgis::export(
                     &args.database_url,
@@ -380,19 +373,24 @@ fn encode_stream<W: Write>(
     output: W,
     options: &EncodeOptions,
 ) -> Result<()> {
-    let mut storage = tempfile::tempfile()?;
+    let storage = tempfile::tempfile()?;
     let mut spool = Spool::new(
-        &mut storage,
-        args.layer.clone(),
-        args.dimensions,
-        args.srid,
-        options.limits.clone(),
+        storage,
+        SpoolOptions {
+            name: args.layer.clone(),
+            dimensions: args.dimensions,
+            srid: args.srid,
+            limits: options.limits.clone(),
+            ..Default::default()
+        },
     )?;
     if let Some(epsg) = args.epsg {
-        spool.set_reference(topobuf::SpatialReference {
-            epsg: Some(epsg),
-            ..Default::default()
-        })?;
+        spool.set_reference(SpatialReference::new(
+            Some(epsg),
+            String::new(),
+            None,
+            None,
+        )?)?;
     }
     let mut context_seen = false;
     let mut reader = BufReader::new(File::open(&args.input)?);
@@ -452,11 +450,7 @@ fn encode_stream<W: Write>(
                 if !explicit_layer {
                     for layer in &mut ds.layers {
                         let old = layer.name.clone();
-                        layer.name = format!(
-                            "{}/{}",
-                            old,
-                            topobuf::model::kind_name(layer.geometry_type)?
-                        );
+                        layer.name = format!("{}/{}", old, layer.geometry_type.as_str());
                         if let Some(s) = ds.schemas.remove(&old) {
                             ds.schemas.insert(layer.name.clone(), s);
                         }
@@ -509,7 +503,7 @@ fn encode_stream<W: Write>(
                 let hint = v
                     .get("geometry_type")
                     .and_then(Value::as_i64)
-                    .map(i32::try_from)
+                    .map(|raw| GeometryKind::try_from(i32::try_from(raw)?))
                     .transpose()?
                     .or(args.geometry_type);
                 let kind = parsed
@@ -547,7 +541,7 @@ fn encode_stream<W: Write>(
                 let name = if v.get("layer").is_some() {
                     base.to_owned()
                 } else {
-                    format!("{base}/{}", topobuf::model::kind_name(kind)?)
+                    format!("{base}/{}", kind.as_str())
                 };
                 spool.push_feature(&name, kind, feature, d, srid.or(record_srid))?;
             }

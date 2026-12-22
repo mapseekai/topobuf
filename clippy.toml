@@ -1,0 +1,4 @@
+# Clippy settings paired with `[workspace.lints.clippy]` in Cargo.toml.
+allow-unwrap-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true

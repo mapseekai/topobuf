@@ -1,14 +1,22 @@
-use serde_json::{json, Value};
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic on unexpected errors"
+)]
+use serde_json::{Value, json};
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use topobuf::{
+    Compression, Dataset, Dimensions, EncodeOptions, FeatureId, Geometry, GeometryKind, Layer,
+    Limits, Partition, Reader, Writer,
     codec::{self, ChunkInput},
+    decode, encode,
+    geojson::{self, CrsOutput},
     proto,
-    spool::Spool,
-    *,
+    spool::{Spool, SpoolOptions},
+    topojson, write_dataset,
 };
 fn parse(v: Value) -> Dataset {
     geojson::from_value(&v, "test", None, &Limits::default()).unwrap()
@@ -248,7 +256,7 @@ fn cross_layer_shared_arcs() {
     let b = ds.layers[0].features.pop().unwrap();
     ds.layers.push(Layer {
         name: "second".into(),
-        geometry_type: 5,
+        geometry_type: GeometryKind::Polygon,
         features: vec![b],
     });
     ds.resolve_schemas(&Limits::default()).unwrap();
@@ -276,7 +284,7 @@ fn empty_dataset_and_layer() {
         Dataset {
             layers: vec![Layer {
                 name: "empty".into(),
-                geometry_type: 5,
+                geometry_type: GeometryKind::Polygon,
                 features: vec![],
             }],
             ..Default::default()
@@ -324,43 +332,24 @@ fn coordinates_have_no_int32_range_limit() {
     );
 }
 #[test]
-fn coordinate_codec_guards() {
-    use topobuf::coordinates::Float64Codec;
-    assert!(Float64Codec::new(0).is_err());
-    assert!(Float64Codec::new(4).is_err());
-    let c = Float64Codec::new(2).unwrap();
-    for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(c.encode(&[v, 0., 0.]).is_err());
-        assert!(c.restore(&[v.to_bits(), 0, 0]).is_err());
-    }
-}
-#[test]
-fn arc_bits_and_dimensions_guard() {
-    let t = proto::ArcTable {
-        offsets: vec![0, 4],
-        coordinates: vec![f64::NAN.to_bits(), 0, 1, 0],
-    };
-    assert!(topobuf::coordinates::decoded_arc(&t, 0, 2).is_err());
-    assert!(topobuf::coordinates::decoded_arc(&t, 0, 0).is_err());
-    assert!(topobuf::coordinates::decoded_arc(&t, usize::MAX, 2).is_err());
-}
-#[test]
 fn geometry_collection_not_silently_flattened() {
-    assert!(geojson::from_value(
-        &json!({"type":"GeometryCollection","geometries":[]}),
-        "test",
-        None,
-        &Limits::default()
-    )
-    .is_err());
+    assert!(
+        geojson::from_value(
+            &json!({"type":"GeometryCollection","geometries":[]}),
+            "test",
+            None,
+            &Limits::default()
+        )
+        .is_err()
+    );
 }
 #[test]
 fn geojson_requires_known_lonlat_or_explicit_override() {
     let mut ds = adjacent();
     ds.schemas.clear();
     ds.srid = Some(3857);
-    assert!(geojson::to_value(&ds, false).is_err());
-    assert!(geojson::to_value(&ds, true).is_ok());
+    assert!(geojson::to_value(&ds, CrsOutput::Rfc7946).is_err());
+    assert!(geojson::to_value(&ds, CrsOutput::Native).is_ok());
 }
 #[test]
 fn mixed_geojson_types_split_layers() {
@@ -393,7 +382,7 @@ fn topojson_xyz_z_is_absolute_not_delta() {
     let t = json!({"type":"Topology","transform":{"scale":[1,1],"translate":[10,20]},"arcs":[[[0,0,100],[1,0,110],[1,1,120]]],"objects":{"a":{"type":"LineString","arcs":[0]}}});
     let ds =
         topojson::from_slice(&serde_json::to_vec(&t).unwrap(), None, &Limits::default()).unwrap();
-    assert_eq!(ds.dimensions, 3);
+    assert_eq!(ds.dimensions, Dimensions::Xyz);
     assert_eq!(
         ds.layers[0].features[0].geometry,
         Some(Geometry::LineString(vec![
@@ -431,18 +420,17 @@ fn topojson_nested_collection_rejected() {
 #[test]
 fn spool_infers_global_schema_and_writes_chunks() {
     let ds = adjacent();
-    let mut s = Spool::new(
-        Cursor::new(Vec::new()),
-        String::new(),
-        None,
-        None,
-        Limits::default(),
-    )
-    .unwrap();
+    let mut s = Spool::new(Cursor::new(Vec::new()), SpoolOptions::default()).unwrap();
     s.set_reference(ds.reference()).unwrap();
     for f in &ds.layers[0].features {
-        s.push_feature("test", 5, f.clone(), Some(2), ds.source_srid)
-            .unwrap();
+        s.push_feature(
+            "test",
+            GeometryKind::Polygon,
+            f.clone(),
+            Some(Dimensions::Xy),
+            ds.source_srid,
+        )
+        .unwrap();
     }
     let b = s
         .write_to(
@@ -460,22 +448,23 @@ fn spool_disk_budget() {
     let ds = adjacent();
     let mut s = Spool::new(
         Cursor::new(Vec::new()),
-        String::new(),
-        None,
-        ds.srid,
-        Limits::default(),
+        SpoolOptions {
+            srid: ds.srid,
+            max_bytes: 1,
+            ..Default::default()
+        },
     )
     .unwrap();
-    s.set_max_bytes(1);
-    assert!(s
-        .push_feature(
+    assert!(
+        s.push_feature(
             "test",
-            5,
+            GeometryKind::Polygon,
             ds.layers[0].features[0].clone(),
-            Some(2),
+            Some(Dimensions::Xy),
             ds.srid
         )
-        .is_err());
+        .is_err()
+    );
 }
 #[test]
 fn ndjson_line_budget() {

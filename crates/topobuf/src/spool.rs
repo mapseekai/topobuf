@@ -1,16 +1,22 @@
-//! Two-pass disk spool: infer a global schema and exact bounds without retaining all rows.
+//! Two-pass disk spool for streaming encoders.
+//!
+//! Infers a global schema and exact bounds without retaining all feature rows in memory.
+
 use crate::{
-    codec,
+    EncodeOptions, LayerDefinition, Result, SpatialReference, Writer, codec,
     columns::LayerAccumulator,
     coordinates::{self, Float64Codec},
-    model::*,
+    error::{ResultExt, bail, ensure},
+    model::{
+        Coord, Dataset, Dimensions, Feature, FeatureId, GeometryKind, Limits, Properties,
+        extend_bounds, validate_geometry,
+    },
     proto,
     wkb::{self, Dialect, Endian, WkbGeometry},
-    EncodeOptions, Result, Writer,
 };
-use anyhow::{bail, ensure, Context};
 use std::{
     collections::BTreeMap,
+    fmt,
     io::{BufRead, BufWriter, Read, Seek, Write},
 };
 
@@ -23,13 +29,42 @@ fn header_overhead(layer: u32) -> usize {
     FULL - b"[null,{}]".len() + layer.checked_ilog10().unwrap_or(0) as usize
 }
 
-/// Disk staging for streaming encoders. Use an empty, seekable store that
-/// permits overwriting existing bytes. Runs are sorted in place at write time.
-pub struct Spool<S: Read + Write + Seek> {
+/// Configuration options for constructing a [`Spool`].
+#[derive(Debug, Clone)]
+pub struct SpoolOptions {
+    /// Dataset name written into the output header.
+    pub name: String,
+    /// Explicit coordinate dimensionality, if known ahead of time.
+    pub dimensions: Option<Dimensions>,
+    /// Optional source SRID hint preserved in CRS metadata.
+    pub srid: Option<u32>,
+    /// Resource limits enforced while staging records.
+    pub limits: Limits,
+    /// Maximum number of bytes permitted in the backing temporary store.
+    pub max_bytes: u64,
+}
+
+impl Default for SpoolOptions {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            dimensions: None,
+            srid: None,
+            limits: Limits::default(),
+            max_bytes: 16 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+/// Disk staging for streaming encoders.
+///
+/// Provide an empty, seekable store that permits overwriting existing bytes.
+/// Runs are sorted in place when [`Self::write_to`] runs.
+pub struct Spool<S: Write> {
     storage: BufWriter<S>,
     name: String,
-    dimensions: Option<u32>,
-    reference: crate::SpatialReference,
+    dimensions: Option<Dimensions>,
+    reference: SpatialReference,
     metadata: BTreeMap<String, String>,
     context_name: Option<String>,
     bounds: Option<[Coord; 2]>,
@@ -42,83 +77,114 @@ pub struct Spool<S: Read + Write + Seek> {
     extents: sort::Extents,
     run_bytes: usize,
 }
+
+impl<S: Write> fmt::Debug for Spool<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Spool")
+            .field("name", &self.name)
+            .field("dimensions", &self.dimensions)
+            .field("layers", &self.schemas.len())
+            .field("rows", &self.rows)
+            .field("bytes", &self.bytes)
+            .field("max_bytes", &self.max_bytes)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<S: Read + Write + Seek> Spool<S> {
-    pub fn new(
-        storage: S,
-        name: String,
-        dimensions: Option<u32>,
-        srid: Option<u32>,
-        limits: Limits,
-    ) -> Result<Self> {
-        if let Some(d) = dimensions {
-            ensure!(matches!(d, 2 | 3), "dimensions must be 2 or 3");
-        }
+    /// Creates a new [`Spool`] backed by `storage` and configured with `options`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `options.srid` is `Some(0)`.
+    pub fn new(storage: S, options: SpoolOptions) -> Result<Self> {
+        let reference = SpatialReference::new(None, String::new(), options.srid, None)?;
         Ok(Self {
             storage: BufWriter::with_capacity(256 << 10, storage),
-            name,
-            dimensions,
-            reference: crate::SpatialReference {
-                source_srid: srid,
-                ..Default::default()
-            },
+            name: options.name,
+            dimensions: options.dimensions,
+            reference,
             metadata: BTreeMap::new(),
             context_name: None,
             bounds: None,
             schemas: vec![],
             indexes: BTreeMap::new(),
-            limits,
+            limits: options.limits,
             bytes: 0,
-            max_bytes: 16 * 1024 * 1024 * 1024,
+            max_bytes: options.max_bytes,
             rows: 0,
-            extents: Default::default(),
+            extents: sort::Extents::default(),
             run_bytes: sort::RUN_BYTES,
         })
     }
-    pub fn reference(&self) -> &crate::SpatialReference {
+
+    /// Returns the accumulated CRS provenance.
+    #[must_use]
+    pub fn reference(&self) -> &SpatialReference {
         &self.reference
     }
-    pub fn dimensions(&self) -> Option<u32> {
+
+    /// Returns the resolved or declared coordinate dimensionality, if known.
+    #[must_use]
+    pub fn dimensions(&self) -> Option<Dimensions> {
         self.dimensions
     }
-    pub fn set_reference(&mut self, reference: crate::SpatialReference) -> Result<()> {
+
+    /// Merges CRS provenance into the spool after checking consistency.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `reference` is invalid or conflicts with previously seen CRS fields.
+    pub fn set_reference(&mut self, reference: SpatialReference) -> Result<()> {
         reference.validate()?;
-        if let (Some(a), Some(b)) = (self.reference.source_srid, reference.source_srid) {
+        if let (Some(a), Some(b)) = (self.reference.source_srid(), reference.source_srid()) {
             ensure!(a == b, "mixed source SRIDs");
         }
         let old = &self.reference;
-        if old.epsg.is_some() {
+        if old.epsg().is_some() {
             ensure!(
-                reference.epsg.is_none() || reference.epsg == old.epsg,
+                reference.epsg().is_none() || reference.epsg() == old.epsg(),
                 "mixed EPSG definitions"
             );
-            ensure!(reference.wkt.is_empty(), "mixed CRS definitions");
+            ensure!(reference.wkt().is_empty(), "mixed CRS definitions");
         }
-        if !old.wkt.is_empty() {
+        if !old.wkt().is_empty() {
             ensure!(
-                reference.epsg.is_none() && (reference.wkt.is_empty() || reference.wkt == old.wkt),
+                reference.epsg().is_none()
+                    && (reference.wkt().is_empty() || reference.wkt() == old.wkt()),
                 "mixed WKT definitions"
             );
         }
-        if let (Some(a), Some(b)) = (&old.authority, &reference.authority) {
+        if let (Some(a), Some(b)) = (old.authority(), reference.authority()) {
             ensure!(a == b, "mixed CRS authorities");
         }
-        self.reference.epsg = self.reference.epsg.or(reference.epsg);
-        self.reference.source_srid = self.reference.source_srid.or(reference.source_srid);
-        if !reference.wkt.is_empty() {
-            self.reference.wkt = reference.wkt;
-        }
-        if reference.authority.is_some() {
-            self.reference.authority = reference.authority;
-        }
-        self.reference.validate()
+        let epsg = old.epsg().or(reference.epsg());
+        let source_srid = old.source_srid().or(reference.source_srid());
+        let wkt = if reference.wkt().is_empty() {
+            old.wkt().to_owned()
+        } else {
+            reference.wkt().to_owned()
+        };
+        let authority = reference
+            .authority()
+            .cloned()
+            .or_else(|| old.authority().cloned());
+        self.reference = SpatialReference::new(epsg, wkt, source_srid, authority)?;
+        Ok(())
     }
+
+    /// Declares a layer name, geometry kind, and optional explicit schema.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the layer count limit is exceeded or the declaration conflicts
+    /// with an existing layer.
     pub fn declare_layer(
         &mut self,
         name: &str,
-        kind: i32,
-        schema: Option<crate::LayerDefinition>,
+        kind: GeometryKind,
+        schema: Option<LayerDefinition>,
     ) -> Result<()> {
-        kind_name(kind)?;
         let index = if let Some(id) = self.indexes.get(name) {
             *id as usize
         } else {
@@ -145,11 +211,17 @@ impl<S: Read + Write + Seek> Spool<S> {
         }
         Ok(())
     }
-    pub fn observe_context(&mut self, ds: &Dataset, dimensions: Option<u32>) -> Result<()> {
+
+    /// Imports dataset-level context, metadata, CRS, and layer declarations from `ds`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any field conflicts with previously observed context.
+    pub fn observe_context(&mut self, ds: &Dataset, dimensions: Option<Dimensions>) -> Result<()> {
         self.set_reference(ds.reference())?;
         if let Some(d) = dimensions {
             ensure!(
-                matches!(d, 2 | 3) && self.dimensions.is_none_or(|old| old == d),
+                self.dimensions.is_none_or(|old| old == d),
                 "mixed source dimensions"
             );
             self.dimensions = Some(d);
@@ -180,23 +252,37 @@ impl<S: Read + Write + Seek> Spool<S> {
         }
         Ok(())
     }
+
+    /// Updates the maximum disk byte budget permitted for staged records.
     pub fn set_max_bytes(&mut self, max_bytes: u64) {
         self.max_bytes = max_bytes;
     }
+
+    /// Returns the number of rows staged so far.
+    #[must_use]
     pub fn rows(&self) -> u64 {
         self.rows
     }
+
+    /// Returns the total byte count written to the backing store so far.
+    #[must_use]
     pub fn bytes(&self) -> u64 {
         self.bytes
     }
 
+    /// Decodes an optional WKB/EWKB payload and appends it as a feature row.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if WKB decoding fails, a `NULL` geometry lacks `null_kind`,
+    /// or staging exceeds limits.
     pub fn push_wkb(
         &mut self,
         base_layer: &str,
         bytes: Option<&[u8]>,
         id: Option<FeatureId>,
         properties: Properties,
-        null_kind: Option<i32>,
+        null_kind: Option<GeometryKind>,
     ) -> Result<()> {
         let parsed = bytes.map(|b| wkb::decode(b, &self.limits)).transpose()?;
         let kind = parsed
@@ -211,31 +297,39 @@ impl<S: Read + Write + Seek> Spool<S> {
             properties,
             geometry: parsed.map(|g| g.geometry),
         };
-        let layer = format!("{base_layer}/{}", kind_name(kind)?);
+        let layer = format!("{base_layer}/{}", kind.as_str());
         self.push_feature(&layer, kind, feature, dimensions, srid)
     }
 
+    /// Validates and appends a single feature row into the backing spool.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if dimensions, SRIDs, geometry types, schemas, or byte budgets conflict.
     pub fn push_feature(
         &mut self,
         layer: &str,
-        kind: i32,
+        kind: GeometryKind,
         feature: Feature,
-        dimensions: Option<u32>,
+        dimensions: Option<Dimensions>,
         srid: Option<u32>,
     ) -> Result<()> {
-        kind_name(kind)?;
         if let Some(d) = dimensions {
             if let Some(previous) = self.dimensions {
                 ensure!(previous == d, "mixed dimensions in source stream");
             }
-            ensure!(matches!(d, 2 | 3), "dimensions must be 2 or 3");
             self.dimensions = Some(d);
         }
-        if let (Some(a), Some(b)) = (self.reference.source_srid, srid) {
+        if let (Some(a), Some(b)) = (self.reference.source_srid(), srid) {
             ensure!(a == b, "mixed SRIDs in source stream; reproject explicitly");
         }
-        self.reference.source_srid = self.reference.source_srid.or(srid);
-        let d = self.dimensions.unwrap_or(2);
+        if srid.is_some() && self.reference.source_srid().is_none() {
+            let epsg = self.reference.epsg();
+            let wkt = self.reference.wkt().to_owned();
+            let authority = self.reference.authority().cloned();
+            self.reference = SpatialReference::new(epsg, wkt, srid, authority)?;
+        }
+        let d = self.dimensions.unwrap_or(Dimensions::Xy);
         if let Some(g) = &feature.geometry {
             ensure!(
                 g.kind() == kind,
@@ -288,7 +382,7 @@ impl<S: Read + Write + Seek> Spool<S> {
                 &WkbGeometry {
                     geometry,
                     dimensions: d,
-                    srid: self.reference.source_srid,
+                    srid: self.reference.source_srid(),
                 },
                 Dialect::Ewkb,
                 Endian::Little,
@@ -309,10 +403,10 @@ impl<S: Read + Write + Seek> Spool<S> {
             .bytes
             .checked_add(size)
             .context("spool size overflow")?;
-        ensure!(
+        crate::budget::require(
             self.bytes <= self.max_bytes,
-            "temporary spool disk budget exceeded"
-        );
+            "temporary spool disk budget exceeded",
+        )?;
         self.storage
             .write_all(&u32::try_from(header.len())?.to_le_bytes())?;
         self.storage
@@ -327,13 +421,18 @@ impl<S: Read + Write + Seek> Spool<S> {
         Ok(())
     }
 
+    /// Sorts staged records according to `options.partition` and writes a TopoBuf container.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if metadata validation, sorting, decoding staged records, or writing fails.
     pub fn write_to<W: Write>(self, output: W, options: &EncodeOptions) -> Result<W> {
         ensure!(
             options.chunk_features > 0 && options.chunk_coordinates > 0,
             "chunk limits must be positive"
         );
-        let d = self.dimensions.unwrap_or(2);
-        let q = Float64Codec::new(d)?;
+        let d = self.dimensions.unwrap_or(Dimensions::Xy);
+        let q = Float64Codec::new(d);
         let mut bbox = None;
         if let Some(bounds) = self.bounds {
             for p in bounds {
@@ -342,7 +441,7 @@ impl<S: Read + Write + Seek> Spool<S> {
         }
         let metadata = proto::DatasetMetadata {
             name: self.name,
-            dimensions: d,
+            dimensions: d.as_u32(),
             coordinate_encoding: proto::CoordinateEncoding::Float64Bits as i32,
             bbox,
             crs: self.reference.to_proto()?,
@@ -389,7 +488,12 @@ impl<S: Read + Write + Seek> Spool<S> {
         crate::container::write_records(writer, options, records)
     }
 }
-/// Read a line without allocating beyond the supplied bound, including its newline.
+
+/// Reads a single line without allocating beyond `max_bytes`, including its trailing newline.
+///
+/// # Errors
+///
+/// Returns an error if the line exceeds `max_bytes` or reading fails.
 pub fn read_line_limited<R: BufRead>(
     reader: &mut R,
     max_bytes: usize,
@@ -420,20 +524,23 @@ pub fn read_line_limited<R: BufRead>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{encode, Partition};
+    use crate::{
+        Partition, encode,
+        model::{Geometry, Layer},
+    };
     use std::io::Cursor;
 
     #[test]
     fn external_runs_match_in_memory_bytes_for_all_orders() -> Result<()> {
         let mut ds = Dataset {
             name: "external".into(),
-            dimensions: 3,
+            dimensions: Dimensions::Xyz,
             ..Default::default()
         };
         for l in 0..12 {
             let mut layer = Layer {
                 name: format!("L{l}"),
-                geometry_type: 1,
+                geometry_type: GeometryKind::Point,
                 features: vec![],
             };
             for i in 0..37 {
@@ -477,15 +584,22 @@ mod tests {
             for run_bytes in [127, 1024, 8192] {
                 let mut s = Spool::new(
                     Cursor::new(Vec::new()),
-                    ds.name.clone(),
-                    Some(3),
-                    None,
-                    Limits::default(),
+                    SpoolOptions {
+                        name: ds.name.clone(),
+                        dimensions: Some(Dimensions::Xyz),
+                        ..Default::default()
+                    },
                 )?;
                 s.run_bytes = run_bytes;
                 for i in 0..37 {
                     for l in &ds.layers {
-                        s.push_feature(&l.name, 1, l.features[i].clone(), Some(3), None)?;
+                        s.push_feature(
+                            &l.name,
+                            GeometryKind::Point,
+                            l.features[i].clone(),
+                            Some(Dimensions::Xyz),
+                            None,
+                        )?;
                     }
                 }
                 let result = s.write_to(Vec::new(), &options)?;
@@ -494,6 +608,7 @@ mod tests {
         }
         Ok(())
     }
+
     #[test]
     fn spool_header_preserves_chunk_accounting() {
         for id in [0, 9, 10, 99, 100, 4095] {

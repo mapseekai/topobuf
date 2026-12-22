@@ -1,22 +1,50 @@
-//! Strict OGC/ISO WKB and PostGIS EWKB. XY/XYZ; endian is local to every child.
-use crate::{model::*, Result};
-use anyhow::{bail, ensure, Context};
+//! Strict OGC/ISO WKB and PostGIS EWKB encoding and decoding.
+//!
+//! Supports `XY` and `XYZ` coordinates. Byte order is local to each child geometry.
 
+use crate::{
+    EncodeOptions, Error, Result,
+    error::{ResultExt, bail, ensure},
+    model::{
+        Coord, Dataset, Dimensions, Feature, Geometry, GeometryKind, Layer, Limits,
+        validate_geometry,
+    },
+};
+
+const EWKB_BBOX: u32 = 0x1000_0000;
+const EWKB_SRID: u32 = 0x2000_0000;
+const EWKB_M: u32 = 0x4000_0000;
+const EWKB_Z: u32 = 0x8000_0000;
+const EWKB_FLAG_MASK: u32 = 0xE000_0000;
+const TYPE_MASK: u32 = 0x0FFF_FFFF;
+const ISO_DIM_STRIDE: u32 = 1000;
+
+/// Decoded WKB/EWKB geometry paired with its dimensionality and optional SRID.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WkbGeometry {
+    /// Decoded vector geometry.
     pub geometry: Geometry,
-    pub dimensions: u32,
+    /// Coordinate dimensionality (`XY` or `XYZ`).
+    pub dimensions: Dimensions,
+    /// Optional embedded SRID (zero SRIDs are omitted during decoding).
     pub srid: Option<u32>,
 }
 
+/// Byte order used when encoding WKB/EWKB binary payloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endian {
+    /// Little-endian (`NDR`).
     Little,
+    /// Big-endian (`XDR`).
     Big,
 }
+
+/// Wire dialect used when encoding WKB binary payloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
+    /// OGC/ISO WKB (`Z` offset by `1000`, no inline SRID).
     Wkb,
+    /// PostGIS EWKB (bitflags for `Z` and inline SRID).
     Ewkb,
 }
 
@@ -27,13 +55,18 @@ struct Parser<'a> {
     members: usize,
     limits: &'a Limits,
 }
+
 impl<'a> Parser<'a> {
     fn take<const N: usize>(&mut self) -> Result<[u8; N]> {
         let end = self.pos.checked_add(N).context("WKB offset overflow")?;
-        let s = self.bytes.get(self.pos..end).context("truncated WKB")?;
+        let slice = self.bytes.get(self.pos..end).context("truncated WKB")?;
         self.pos = end;
-        Ok(s.try_into().unwrap())
+        slice
+            .try_into()
+            .ok()
+            .ok_or_else(|| Error::format("truncated WKB field"))
     }
+
     fn u32(&mut self, little: bool) -> Result<u32> {
         let b = self.take()?;
         Ok(if little {
@@ -42,6 +75,7 @@ impl<'a> Parser<'a> {
             u32::from_be_bytes(b)
         })
     }
+
     fn f64(&mut self, little: bool) -> Result<f64> {
         let b = self.take()?;
         Ok(if little {
@@ -50,6 +84,7 @@ impl<'a> Parser<'a> {
             f64::from_be_bytes(b)
         })
     }
+
     fn count(&mut self, little: bool, minimum_bytes: usize) -> Result<usize> {
         let n = self.u32(little)? as usize;
         ensure!(
@@ -67,10 +102,11 @@ impl<'a> Parser<'a> {
         );
         Ok(n)
     }
+
     fn coordinate(
         &mut self,
         little: bool,
-        dimensions: u32,
+        dimensions: Dimensions,
         empty_point: bool,
     ) -> Result<Option<Coord>> {
         self.points += 1;
@@ -78,32 +114,40 @@ impl<'a> Parser<'a> {
             self.points <= self.limits.max_coordinates,
             "WKB coordinate limit exceeded"
         );
+        let dims = dimensions.as_usize();
         let mut p = [0.0; 3];
-        for value in &mut p[..dimensions as usize] {
+        for value in &mut p[..dims] {
             *value = self.f64(little)?;
         }
-        if empty_point && p[..dimensions as usize].iter().all(|v| v.is_nan()) {
+        if empty_point && p[..dims].iter().all(|v| v.is_nan()) {
             return Ok(None);
         }
         ensure!(
-            p[..dimensions as usize].iter().all(|v| v.is_finite()),
+            p[..dims].iter().all(|v| v.is_finite()),
             "invalid non-finite WKB coordinate"
         );
         Ok(Some(p))
     }
-    fn line(&mut self, little: bool, dimensions: u32) -> Result<Vec<Coord>> {
-        let n = self.count(little, dimensions as usize * 8)?;
+
+    fn required_coordinate(&mut self, little: bool, dimensions: Dimensions) -> Result<Coord> {
+        self.coordinate(little, dimensions, false)?
+            .ok_or_else(|| Error::format("unexpected empty coordinate"))
+    }
+
+    fn line(&mut self, little: bool, dimensions: Dimensions) -> Result<Vec<Coord>> {
+        let n = self.count(little, dimensions.as_usize() * 8)?;
         let mut p = Vec::new();
         p.try_reserve_exact(n)?;
         for _ in 0..n {
-            p.push(self.coordinate(little, dimensions, false)?.unwrap());
+            p.push(self.required_coordinate(little, dimensions)?);
         }
         Ok(p)
     }
+
     fn geometry(
         &mut self,
         depth: usize,
-        parent: Option<(u32, Option<u32>)>,
+        parent: Option<(Dimensions, Option<u32>)>,
     ) -> Result<WkbGeometry> {
         ensure!(
             depth <= self.limits.max_depth,
@@ -115,25 +159,42 @@ impl<'a> Parser<'a> {
             _ => bail!("invalid WKB byte order"),
         };
         let code = self.u32(little)?;
-        ensure!(code & 0x1000_0000 == 0, "EWKB BBOX flag is not supported");
-        let flags = code & 0xE000_0000;
-        let raw = code & 0x0FFF_FFFF;
+        ensure!(code & EWKB_BBOX == 0, "EWKB BBOX flag is not supported");
+        let flags = code & EWKB_FLAG_MASK;
+        let raw = code & TYPE_MASK;
         let (kind, dimensions) = if flags != 0 {
-            ensure!(raw < 1000, "mixed ISO and EWKB dimensional encodings");
             ensure!(
-                code & 0x4000_0000 == 0,
+                raw < ISO_DIM_STRIDE,
+                "mixed ISO and EWKB dimensional encodings"
+            );
+            ensure!(
+                code & EWKB_M == 0,
                 "M and ZM coordinates are not supported; no ordinates were dropped"
             );
-            (raw, if code & 0x8000_0000 != 0 { 3 } else { 2 })
+            (
+                raw,
+                if code & EWKB_Z != 0 {
+                    Dimensions::Xyz
+                } else {
+                    Dimensions::Xy
+                },
+            )
         } else {
-            let dim_code = raw / 1000;
+            let dim_code = raw / ISO_DIM_STRIDE;
             ensure!(
                 dim_code <= 1,
                 "M/ZM or unknown ISO WKB dimensional encoding"
             );
-            (raw % 1000, if dim_code == 1 { 3 } else { 2 })
+            (
+                raw % ISO_DIM_STRIDE,
+                if dim_code == 1 {
+                    Dimensions::Xyz
+                } else {
+                    Dimensions::Xy
+                },
+            )
         };
-        let explicit_srid = if code & 0x2000_0000 != 0 {
+        let explicit_srid = if code & EWKB_SRID != 0 {
             Some(self.u32(little)?)
         } else {
             None
@@ -153,30 +214,71 @@ impl<'a> Parser<'a> {
                 let n = self.count(little, 4)?;
                 let mut rings = Vec::new();
                 rings.try_reserve_exact(n)?;
-                for _ in 0..n { rings.push(self.line(little, dimensions)?); }
+                for _ in 0..n {
+                    rings.push(self.line(little, dimensions)?);
+                }
                 Geometry::Polygon(rings)
             }
-            4..=6 => {
+            4 => {
                 let n = self.count(little, 5)?;
                 let mut points = Vec::new();
-                let mut lines = Vec::new();
-                let mut polygons = Vec::new();
+                points.try_reserve_exact(n)?;
                 for _ in 0..n {
                     let child = self.geometry(depth + 1, Some((dimensions, srid)))?;
-                    if let (Some(a), Some(b)) = (srid, child.srid) { ensure!(a == b, "conflicting SRIDs in WKB"); }
+                    if let (Some(a), Some(b)) = (srid, child.srid) {
+                        ensure!(a == b, "conflicting SRIDs in WKB");
+                    }
                     srid = srid.or(child.srid);
-                    match (kind, child.geometry) {
-                        (4, Geometry::Point(Some(p))) => points.push(p),
-                        (4, Geometry::Point(None)) => bail!("empty Point members in MultiPoint cannot be represented in TopoBuf 0.2"),
-                        (5, Geometry::LineString(p)) => lines.push(p),
-                        (6, Geometry::Polygon(p)) => polygons.push(p),
+                    match child.geometry {
+                        Geometry::Point(Some(p)) => points.push(p),
+                        Geometry::Point(None) => bail!(
+                            "empty Point members in MultiPoint cannot be represented in TopoBuf 0.2"
+                        ),
                         _ => bail!("wrong child geometry type in WKB multi-geometry"),
                     }
                 }
-                match kind { 4 => Geometry::MultiPoint(points), 5 => Geometry::MultiLineString(lines), _ => Geometry::MultiPolygon(polygons) }
+                Geometry::MultiPoint(points)
             }
-            7 => bail!("GeometryCollection is not part of TopoBuf 0.2; split explicitly before conversion"),
-            _ => bail!("unsupported WKB geometry type {kind}; curves/TIN/surfaces are not linearized implicitly"),
+            5 => {
+                let n = self.count(little, 5)?;
+                let mut lines = Vec::new();
+                lines.try_reserve_exact(n)?;
+                for _ in 0..n {
+                    let child = self.geometry(depth + 1, Some((dimensions, srid)))?;
+                    if let (Some(a), Some(b)) = (srid, child.srid) {
+                        ensure!(a == b, "conflicting SRIDs in WKB");
+                    }
+                    srid = srid.or(child.srid);
+                    match child.geometry {
+                        Geometry::LineString(p) => lines.push(p),
+                        _ => bail!("wrong child geometry type in WKB multi-geometry"),
+                    }
+                }
+                Geometry::MultiLineString(lines)
+            }
+            6 => {
+                let n = self.count(little, 5)?;
+                let mut polygons = Vec::new();
+                polygons.try_reserve_exact(n)?;
+                for _ in 0..n {
+                    let child = self.geometry(depth + 1, Some((dimensions, srid)))?;
+                    if let (Some(a), Some(b)) = (srid, child.srid) {
+                        ensure!(a == b, "conflicting SRIDs in WKB");
+                    }
+                    srid = srid.or(child.srid);
+                    match child.geometry {
+                        Geometry::Polygon(p) => polygons.push(p),
+                        _ => bail!("wrong child geometry type in WKB multi-geometry"),
+                    }
+                }
+                Geometry::MultiPolygon(polygons)
+            }
+            7 => bail!(
+                "GeometryCollection is not part of TopoBuf 0.2; split explicitly before conversion"
+            ),
+            _ => bail!(
+                "unsupported WKB geometry type {kind}; curves/TIN/surfaces are not linearized implicitly"
+            ),
         };
         Ok(WkbGeometry {
             geometry,
@@ -186,6 +288,12 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Decodes a single strict WKB or EWKB byte slice.
+///
+/// # Errors
+///
+/// Returns an error if input exceeds `limits`, contains unsupported geometry/dimension flags,
+/// has trailing bytes, or violates geometry validation rules.
 pub fn decode(bytes: &[u8], limits: &Limits) -> Result<WkbGeometry> {
     ensure!(
         bytes.len() <= limits.max_input_bytes,
@@ -204,6 +312,11 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<WkbGeometry> {
     Ok(value)
 }
 
+/// Decodes a hex-encoded WKB or EWKB string, accepting optional `\x`, `0x`, or `0X` prefixes.
+///
+/// # Errors
+///
+/// Returns an error if `text` is invalid/oversized hex or fails [`decode`].
 pub fn decode_hex(text: &str, limits: &Limits) -> Result<WkbGeometry> {
     let s = text.trim();
     let s = s
@@ -218,6 +331,11 @@ pub fn decode_hex(text: &str, limits: &Limits) -> Result<WkbGeometry> {
     decode(&hex::decode(s).context("invalid WKB hex")?, limits)
 }
 
+/// Encodes a [`WkbGeometry`] using the requested dialect and byte order.
+///
+/// # Errors
+///
+/// Returns an error if the geometry fails validation or element counts exceed `u32::MAX`.
 pub fn encode(value: &WkbGeometry, dialect: Dialect, endian: Endian) -> Result<Vec<u8>> {
     encode_ref(
         &value.geometry,
@@ -227,10 +345,15 @@ pub fn encode(value: &WkbGeometry, dialect: Dialect, endian: Endian) -> Result<V
         endian,
     )
 }
-/// Encode borrowed geometry without cloning multipart coordinate arrays.
+
+/// Encodes a borrowed geometry without cloning multipart coordinate arrays.
+///
+/// # Errors
+///
+/// Returns an error if the geometry fails validation or element counts exceed `u32::MAX`.
 pub fn encode_ref(
     geometry: &Geometry,
-    dimensions: u32,
+    dimensions: Dimensions,
     srid: Option<u32>,
     dialect: Dialect,
     endian: Endian,
@@ -247,70 +370,75 @@ fn write_u32(out: &mut Vec<u8>, v: u32, e: Endian) {
         Endian::Big => v.to_be_bytes(),
     });
 }
+
 fn write_f64(out: &mut Vec<u8>, v: f64, e: Endian) {
     out.extend_from_slice(&match e {
         Endian::Little => v.to_le_bytes(),
         Endian::Big => v.to_be_bytes(),
     });
 }
+
 fn count(out: &mut Vec<u8>, n: usize, e: Endian) -> Result<()> {
     write_u32(out, n.try_into().context("WKB count exceeds uint32")?, e);
     Ok(())
 }
-fn coordinate(out: &mut Vec<u8>, p: &Coord, d: u32, e: Endian) {
-    for v in &p[..d as usize] {
+
+fn coordinate(out: &mut Vec<u8>, p: &Coord, d: Dimensions, e: Endian) {
+    for v in &p[..d.as_usize()] {
         write_f64(out, *v, e);
     }
 }
-fn line(out: &mut Vec<u8>, p: &[Coord], d: u32, e: Endian) -> Result<()> {
+
+fn line(out: &mut Vec<u8>, p: &[Coord], d: Dimensions, e: Endian) -> Result<()> {
     count(out, p.len(), e)?;
     for p in p {
         coordinate(out, p, d, e);
     }
     Ok(())
 }
+
 fn write_header(
     out: &mut Vec<u8>,
     mut kind: u32,
-    d: u32,
+    d: Dimensions,
     srid: Option<u32>,
     dialect: Dialect,
     e: Endian,
 ) {
-    out.push(if e == Endian::Little { 1 } else { 0 });
+    out.push(u8::from(e == Endian::Little));
     if dialect == Dialect::Ewkb {
-        if d == 3 {
-            kind |= 0x8000_0000;
+        if d == Dimensions::Xyz {
+            kind |= EWKB_Z;
         }
         if srid.is_some() {
-            kind |= 0x2000_0000;
+            kind |= EWKB_SRID;
         }
-    } else if d == 3 {
-        kind += 1000;
+    } else if d == Dimensions::Xyz {
+        kind += ISO_DIM_STRIDE;
     }
     write_u32(out, kind, e);
-    if dialect == Dialect::Ewkb {
-        if let Some(s) = srid {
-            write_u32(out, s, e);
-        }
+    if dialect == Dialect::Ewkb
+        && let Some(s) = srid
+    {
+        write_u32(out, s, e);
     }
 }
 
 fn write_geometry(
     out: &mut Vec<u8>,
     g: &Geometry,
-    d: u32,
+    d: Dimensions,
     srid: Option<u32>,
     dialect: Dialect,
     e: Endian,
 ) -> Result<()> {
-    let kind: u32 = match g {
-        Geometry::Point(_) => 1,
-        Geometry::LineString(_) => 2,
-        Geometry::Polygon(_) => 3,
-        Geometry::MultiPoint(_) => 4,
-        Geometry::MultiLineString(_) => 5,
-        Geometry::MultiPolygon(_) => 6,
+    let kind: u32 = match g.kind() {
+        GeometryKind::Point => 1,
+        GeometryKind::LineString => 2,
+        GeometryKind::Polygon => 3,
+        GeometryKind::MultiPoint => 4,
+        GeometryKind::MultiLineString => 5,
+        GeometryKind::MultiPolygon => 6,
     };
     write_header(out, kind, d, srid, dialect, e);
     match g {
@@ -349,8 +477,13 @@ fn write_geometry(
     Ok(())
 }
 
-/// Convert a batch of WKB/EWKB geometries without a GeoJSON intermediate.
-/// Plain WKB needs an explicit SRID if CRS metadata is required.
+/// Converts a batch of WKB/EWKB geometries directly into a [`Dataset`].
+///
+/// Plain WKB requires `srid_hint` when CRS metadata is needed.
+///
+/// # Errors
+///
+/// Returns an error if geometries mix dimensions or SRIDs, exceed `limits`, or fail decoding.
 pub fn to_dataset<'a>(
     geometries: impl IntoIterator<Item = &'a [u8]>,
     name: &str,
@@ -382,7 +515,7 @@ pub fn to_dataset<'a>(
             layer.features.push(Feature::new(g.geometry));
         } else {
             ds.layers.push(Layer {
-                name: format!("{name}/{}", kind_name(kind)?),
+                name: format!("{name}/{}", kind.as_str()),
                 geometry_type: kind,
                 features: vec![Feature::new(g.geometry)],
             });
@@ -395,10 +528,15 @@ pub fn to_dataset<'a>(
     Ok(ds)
 }
 
+/// Decodes a single WKB/EWKB geometry and encodes it as a TopoBuf byte vector.
+///
+/// # Errors
+///
+/// Returns an error if decoding, schema resolution, or TopoBuf encoding fails.
 pub fn to_topobuf(
     bytes: &[u8],
     srid_hint: Option<u32>,
-    options: &crate::EncodeOptions,
+    options: &EncodeOptions,
 ) -> Result<Vec<u8>> {
     crate::encode(
         &to_dataset([bytes], "default", srid_hint, &options.limits)?,

@@ -1,5 +1,9 @@
-use crate::{model::*, proto, Result};
-use anyhow::{bail, ensure, Context};
+use crate::{
+    LayerDefinition, Result,
+    error::{ResultExt, bail, ensure},
+    model::{Dataset, Feature, FeatureId, GeometryKind, IdKind, Limits, Properties},
+    proto,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -66,17 +70,18 @@ impl TypeAccumulator {
     }
 }
 
-pub struct LayerAccumulator {
+#[derive(Debug)]
+pub(crate) struct LayerAccumulator {
     pub name: String,
-    pub geometry_type: i32,
+    pub geometry_type: GeometryKind,
     pub count: u64,
     properties: BTreeMap<String, TypeAccumulator>,
     ids: TypeAccumulator,
     has_ids: bool,
-    pub declared: Option<crate::LayerDefinition>,
+    pub declared: Option<LayerDefinition>,
 }
 impl LayerAccumulator {
-    pub fn new(name: String, geometry_type: i32) -> Self {
+    pub fn new(name: String, geometry_type: GeometryKind) -> Self {
         Self {
             name,
             geometry_type,
@@ -128,24 +133,24 @@ impl LayerAccumulator {
             return proto::LayerSchema {
                 id,
                 name: self.name.clone(),
-                geometry_type: self.geometry_type,
+                geometry_type: self.geometry_type.as_i32(),
                 feature_count: self.count,
-                id_type: s.id_type,
+                id_type: s.id_type.as_i32(),
                 properties: s.properties.clone(),
             };
         }
         proto::LayerSchema {
             id,
             name: self.name.clone(),
-            geometry_type: self.geometry_type,
+            geometry_type: self.geometry_type.as_i32(),
             feature_count: self.count,
             id_type: if !self.has_ids {
-                0
+                IdKind::Implicit.as_i32()
             } else {
                 match self.ids.finish() {
-                    8 => 2,
-                    5 => 1,
-                    _ => 3,
+                    8 => IdKind::String.as_i32(),
+                    5 => IdKind::Uint64.as_i32(),
+                    _ => IdKind::Int64.as_i32(),
                 }
             },
             properties: self
@@ -170,9 +175,9 @@ pub fn schemas(dataset: &Dataset, limits: &Limits) -> Result<Vec<proto::LayerSch
                 return Ok(proto::LayerSchema {
                     id: id.try_into()?,
                     name: l.name.clone(),
-                    geometry_type: l.geometry_type,
+                    geometry_type: l.geometry_type.as_i32(),
                     feature_count: l.features.len() as u64,
-                    id_type: s.id_type,
+                    id_type: s.id_type.as_i32(),
                     properties: s.properties.clone(),
                 });
             }
@@ -185,7 +190,8 @@ pub fn schemas(dataset: &Dataset, limits: &Limits) -> Result<Vec<proto::LayerSch
         .collect()
 }
 
-pub struct Dictionary {
+#[derive(Debug)]
+pub(crate) struct Dictionary {
     values: Vec<String>,
     indexes: HashMap<String, u32>,
     max_strings: usize,
@@ -292,7 +298,7 @@ pub fn encode_properties(
                     ),
                     2 => c.int32_values.push(
                         v.map(|v| {
-                            Ok::<_, anyhow::Error>(i32::try_from(
+                            Ok::<_, crate::Error>(i32::try_from(
                                 v.as_i64().context("expected int32")?,
                             )?)
                         })
@@ -301,7 +307,7 @@ pub fn encode_properties(
                     ),
                     3 => c.uint32_values.push(
                         v.map(|v| {
-                            Ok::<_, anyhow::Error>(u32::try_from(
+                            Ok::<_, crate::Error>(u32::try_from(
                                 v.as_u64().context("expected uint32")?,
                             )?)
                         })

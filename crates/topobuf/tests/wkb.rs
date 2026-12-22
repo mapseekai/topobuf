@@ -1,6 +1,6 @@
 use topobuf::{
+    Coord, Dimensions, EncodeOptions, Geometry, Limits, decode,
     wkb::{self, Dialect, Endian, WkbGeometry},
-    *,
 };
 fn c(x: f64, y: f64, z: f64) -> Coord {
     [x, y, z]
@@ -61,7 +61,7 @@ fn golden_ewkb_srid() {
     )
     .unwrap();
     assert_eq!(g.srid, Some(4326));
-    assert_eq!(g.dimensions, 2);
+    assert_eq!(g.dimensions, Dimensions::Xy);
 }
 #[test]
 fn golden_iso_xyz() {
@@ -70,7 +70,7 @@ fn golden_iso_xyz() {
         &Limits::default(),
     )
     .unwrap();
-    assert_eq!(g.dimensions, 3);
+    assert_eq!(g.dimensions, Dimensions::Xyz);
     assert_eq!(g.geometry, Geometry::Point(Some(c(1., 2., 3.))));
 }
 #[test]
@@ -80,13 +80,17 @@ fn golden_ewkb_xyz() {
         &Limits::default(),
     )
     .unwrap();
-    assert_eq!(g.dimensions, 3);
+    assert_eq!(g.dimensions, Dimensions::Xyz);
     assert_eq!(g.srid, Some(4326));
 }
 #[test]
 fn every_type_endian_dimension_dialect() {
-    for dimensions in [2, 3] {
-        for geometry in geometries(if dimensions == 3 { 7. } else { 0. }) {
+    for dimensions in [Dimensions::Xy, Dimensions::Xyz] {
+        for geometry in geometries(if dimensions == Dimensions::Xyz {
+            7.
+        } else {
+            0.
+        }) {
             for endian in [Endian::Little, Endian::Big] {
                 for dialect in [Dialect::Wkb, Dialect::Ewkb] {
                     let g = WkbGeometry {
@@ -100,11 +104,7 @@ fn every_type_endian_dimension_dialect() {
                     assert_eq!(decoded.dimensions, dimensions);
                     assert_eq!(
                         decoded.srid,
-                        if matches!(dialect, Dialect::Ewkb) {
-                            Some(4326)
-                        } else {
-                            None
-                        }
+                        matches!(dialect, Dialect::Ewkb).then_some(4326)
                     );
                 }
             }
@@ -117,7 +117,7 @@ fn every_wkb_truncation_rejected() {
         let b = wkb::encode(
             &WkbGeometry {
                 geometry,
-                dimensions: 2,
+                dimensions: Dimensions::Xy,
                 srid: Some(4326),
             },
             Dialect::Ewkb,
@@ -136,7 +136,7 @@ fn every_wkb_truncation_rejected() {
 fn point_empty_nan() {
     let g = WkbGeometry {
         geometry: Geometry::Point(None),
-        dimensions: 3,
+        dimensions: Dimensions::Xyz,
         srid: None,
     };
     let b = wkb::encode(&g, Dialect::Wkb, Endian::Little).unwrap();
@@ -173,7 +173,7 @@ fn invalid_endian_and_trailing_rejected() {
     let b = wkb::encode(
         &WkbGeometry {
             geometry: Geometry::Point(Some(c(1., 2., 0.))),
-            dimensions: 2,
+            dimensions: Dimensions::Xy,
             srid: None,
         },
         Dialect::Wkb,
@@ -195,7 +195,7 @@ fn huge_count_rejected_before_allocation() {
 fn multi_children_own_endian_and_parent_srid() {
     let point = WkbGeometry {
         geometry: Geometry::Point(Some(c(1., 2., 0.))),
-        dimensions: 2,
+        dimensions: Dimensions::Xy,
         srid: None,
     };
     let mut b = vec![1];
@@ -218,7 +218,7 @@ fn multi_srid_conflict_rejected() {
         wkb::encode(
             &WkbGeometry {
                 geometry: Geometry::Point(Some(c(1., 2., 0.))),
-                dimensions: 2,
+                dimensions: Dimensions::Xy,
                 srid: Some(3857),
             },
             Dialect::Ewkb,
@@ -237,7 +237,7 @@ fn multi_child_type_rejected() {
         wkb::encode(
             &WkbGeometry {
                 geometry: Geometry::LineString(vec![]),
-                dimensions: 2,
+                dimensions: Dimensions::Xy,
                 srid: None,
             },
             Dialect::Wkb,
@@ -252,7 +252,7 @@ fn source_srid_conflict_rejected() {
     let b = wkb::encode(
         &WkbGeometry {
             geometry: Geometry::Point(Some(c(1., 2., 0.))),
-            dimensions: 2,
+            dimensions: Dimensions::Xy,
             srid: Some(3857),
         },
         Dialect::Ewkb,
@@ -266,7 +266,7 @@ fn wkb_to_topobuf_roundtrip() {
     for geometry in geometries(7.) {
         let original = WkbGeometry {
             geometry: geometry.clone(),
-            dimensions: 3,
+            dimensions: Dimensions::Xyz,
             srid: Some(4326),
         };
         let wkb = wkb::encode(&original, Dialect::Ewkb, Endian::Little).unwrap();
@@ -274,7 +274,7 @@ fn wkb_to_topobuf_roundtrip() {
         let ds = decode(&bytes, &Limits::default()).unwrap();
         assert_eq!(ds.source_srid, Some(4326));
         assert_eq!(ds.srid, None);
-        assert_eq!(ds.dimensions, 3);
+        assert_eq!(ds.dimensions, Dimensions::Xyz);
         assert_eq!(ds.layers[0].features[0].geometry.as_ref(), Some(&geometry));
     }
 }

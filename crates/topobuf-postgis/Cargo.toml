@@ -10,9 +10,11 @@ description = "Export PostGIS data to TopoBuf"
 
 [dependencies]
 topobuf.workspace = true
-anyhow.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 postgres = { version = "0.19", features = ["with-serde_json-1"] }
 postgres-native-tls = "0.5"
 native-tls = "0.2"
+
+[lints]
+workspace = true

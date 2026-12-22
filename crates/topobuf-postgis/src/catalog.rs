@@ -1,45 +1,53 @@
 //! Database type and CRS provenance resolution; no coordinate transformations.
-use crate::identifier;
-use anyhow::{ensure, Context, Result};
+
+use crate::{
+    error::{Result, ResultExt, ensure},
+    identifier,
+};
 use postgres::Transaction;
-use topobuf::{proto, Authority, LayerDefinition, SpatialReference};
+use topobuf::{
+    Authority, Dimensions, GeometryKind, IdKind, LayerDefinition, SpatialReference, proto,
+};
 
 pub(crate) struct Table {
     pub sql: String,
-    pub kind: Option<i32>,
-    pub dimensions: Option<u32>,
+    pub kind: Option<GeometryKind>,
+    pub dimensions: Option<Dimensions>,
     pub source_srid: Option<u32>,
     pub definition: Option<LayerDefinition>,
 }
 
 pub(crate) fn reference(tx: &mut Transaction<'_>, source_srid: u32) -> Result<SpatialReference> {
-    let mut r = SpatialReference {
-        source_srid: Some(source_srid),
-        ..Default::default()
-    };
+    let mut epsg = None;
+    let mut authority = None;
+    let mut wkt = String::new();
     let rows = tx.query(
         "SELECT auth_name, auth_srid, srtext FROM spatial_ref_sys WHERE srid=$1",
         &[&i32::try_from(source_srid)?],
     )?;
     if let Some(row) = rows.first() {
-        let authority: Option<String> = row.try_get(0)?;
+        let auth_name: Option<String> = row.try_get(0)?;
         let code: Option<i32> = row.try_get(1)?;
-        let wkt: Option<String> = row.try_get(2)?;
-        if let (Some(name), Some(code)) = (authority.filter(|s| !s.is_empty()), code) {
+        let srtext: Option<String> = row.try_get(2)?;
+        if let (Some(name), Some(code)) = (auth_name.filter(|s| !s.is_empty()), code) {
             if name.eq_ignore_ascii_case("EPSG") && code > 0 {
-                r.epsg = Some(code as u32);
+                epsg = Some(code as u32);
             }
-            r.authority = Some(Authority {
+            authority = Some(Authority {
                 name,
                 code: code.to_string(),
             });
         }
-        if r.epsg.is_none() {
-            r.wkt = wkt.unwrap_or_default();
+        if epsg.is_none() {
+            wkt = srtext.unwrap_or_default();
         }
     }
-    r.validate()?;
-    Ok(r)
+    Ok(SpatialReference::new(
+        epsg,
+        wkt,
+        Some(source_srid),
+        authority,
+    )?)
 }
 
 pub(crate) fn describe(
@@ -47,7 +55,7 @@ pub(crate) fn describe(
     schema: &str,
     table: &str,
     geometry: &str,
-    id: &Option<String>,
+    id: Option<&str>,
 ) -> Result<Table> {
     let rows = tx.query(
         r#"
@@ -109,22 +117,22 @@ WHERE t.typtype<>'d' OR r.depth=32 ORDER BY r.attnum
             "M/ZM geometry columns are not supported"
         );
         result.kind = match kind.trim_end_matches('Z').to_lowercase().as_str() {
-            "point" => Some(1),
-            "multipoint" => Some(2),
-            "linestring" => Some(3),
-            "multilinestring" => Some(4),
-            "polygon" => Some(5),
-            "multipolygon" => Some(6),
+            "point" => Some(GeometryKind::Point),
+            "multipoint" => Some(GeometryKind::MultiPoint),
+            "linestring" => Some(GeometryKind::LineString),
+            "multilinestring" => Some(GeometryKind::MultiLineString),
+            "polygon" => Some(GeometryKind::Polygon),
+            "multipolygon" => Some(GeometryKind::MultiPolygon),
             _ => None,
         };
-        result.dimensions = Some(u32::try_from(dimensions)?);
+        result.dimensions = Some(Dimensions::try_from(u32::try_from(dimensions)?)?);
         result.source_srid = (srid > 0).then_some(srid as u32);
     }
     let mut attributes = Vec::new();
     let mut properties = Vec::new();
     let mut typed = true;
     for (name, ty, _, type_class) in &cols {
-        if name == geometry || id.as_ref() == Some(name) {
+        if name == geometry || id == Some(name.as_str()) {
             continue;
         }
         ensure!(
@@ -164,12 +172,12 @@ WHERE t.typtype<>'d' OR r.depth=32 ORDER BY r.attnum
     let (id_sql, id_type) = if let Some(name) = id {
         let ty = &cols
             .iter()
-            .find(|c| &c.0 == name)
+            .find(|c| c.0 == name)
             .context("ID column not found")?
             .1;
         let id_type = match ty.as_str() {
-            "int2" | "int4" | "int8" => Some(3),
-            "uuid" | "text" | "varchar" | "bpchar" | "name" => Some(2),
+            "int2" | "int4" | "int8" => Some(IdKind::Int64),
+            "uuid" | "text" | "varchar" | "bpchar" | "name" => Some(IdKind::String),
             _ => None,
         };
         ensure!(
@@ -180,10 +188,10 @@ WHERE t.typtype<>'d' OR r.depth=32 ORDER BY r.attnum
         typed &= id_type.is_some();
         (
             format!("to_jsonb(t.{})", identifier(name)?),
-            id_type.unwrap_or(0),
+            id_type.unwrap_or(IdKind::Implicit),
         )
     } else {
-        ("NULL::jsonb".into(), 0)
+        ("NULL::jsonb".into(), IdKind::Implicit)
     };
     let props = if attributes.is_empty() {
         "'{}'::jsonb".into()

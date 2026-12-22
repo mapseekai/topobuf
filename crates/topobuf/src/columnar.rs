@@ -1,6 +1,10 @@
 //! Validate flat buffers without expanding arcs or allocating Feature/property rows.
-use crate::{budget, codec, columns, coordinates, proto, Limits, Result};
-use anyhow::{ensure, Context};
+use crate::{
+    Result, budget, codec, columns, coordinates,
+    error::{ResultExt, ensure},
+    model::{Dimensions, Limits},
+    proto,
+};
 use prost::Message;
 use std::collections::BTreeSet;
 
@@ -71,7 +75,7 @@ fn range(values: &[u32], i: usize) -> std::ops::Range<usize> {
 }
 fn bounds(b: Option<&proto::BoundingBox>, d: usize) -> Result<()> {
     if let Some(b) = b {
-        coordinates::validate_bounds(b, d as u32)?;
+        coordinates::validate_bounds(b, Dimensions::try_from(d as u32)?)?;
     }
     Ok(())
 }
@@ -119,11 +123,12 @@ impl Paths<'_> {
             out.merge(&a.bounds, self.d);
         }
         if ring {
+            let dimensions = Dimensions::try_from(self.d as u32)?;
             ensure!(
                 count >= 4
                     && first
                         .zip(last)
-                        .is_some_and(|(a, b)| coordinates::same_position(&a, &b, self.d as u32)),
+                        .is_some_and(|(a, b)| coordinates::same_position(&a, &b, dimensions)),
                 "ring is too short or not closed"
             );
         } else {
@@ -207,6 +212,11 @@ fn ids(c: &proto::IdColumn, kind: i32, strings: usize, n: usize) -> Result<()> {
     Ok(())
 }
 
+/// Validates flat chunk buffers without expanding arcs or allocating feature rows.
+///
+/// # Errors
+///
+/// Returns an error if metadata, offsets, arcs, bitmaps, bounds, or budgets are invalid.
 pub fn validate(c: &proto::Chunk, m: &proto::DatasetMetadata, limits: &Limits) -> Result<()> {
     codec::validate_metadata(m, limits)?;
     let d = m.dimensions as usize;
@@ -311,7 +321,7 @@ pub fn validate(c: &proto::Chunk, m: &proto::DatasetMetadata, limits: &Limits) -
         );
         bounds(l.bbox.as_ref(), d)?;
         ensure!(
-            coordinates::contains(&c.bbox, &l.bbox),
+            coordinates::contains(c.bbox.as_ref(), l.bbox.as_ref()),
             "layer bbox outside chunk"
         );
         ids(
@@ -448,7 +458,7 @@ pub fn validate(c: &proto::Chunk, m: &proto::DatasetMetadata, limits: &Limits) -
         );
     }
     ensure!(
-        coordinates::contains(&m.bbox, &c.bbox),
+        coordinates::contains(m.bbox.as_ref(), c.bbox.as_ref()),
         "chunk bbox outside dataset"
     );
     Ok(())

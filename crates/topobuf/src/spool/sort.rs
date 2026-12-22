@@ -1,10 +1,10 @@
 //! In-place external sort. Each run consists of ordered buckets. Only a prefix
 //! and a bounded read buffer per run are live during the final merge.
+use crate::error::ensure;
 use crate::{
-    spatial::{self, Rect, EMPTY},
     Limits, Partition, Result,
+    spatial::{self, EMPTY, Rect},
 };
-use anyhow::ensure;
 use std::{
     cell::RefCell,
     cmp::Reverse,
@@ -56,10 +56,16 @@ pub(super) struct Head {
 }
 impl Order {
     fn parse(&self, b: &[u8]) -> Result<Head> {
-        let word = |p| u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
-        let header = word(0) as usize;
-        let body = word(4) as usize;
-        let layer = word(8);
+        let word = |p: usize| -> Result<u32> {
+            let bytes: [u8; 4] = b
+                .get(p..p + 4)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| crate::Error::format("truncated spool prefix"))?;
+            Ok(u32::from_le_bytes(bytes))
+        };
+        let header = word(0)? as usize;
+        let body = word(4)? as usize;
+        let layer = word(8)?;
         ensure!(
             header <= self.limits.max_proto_bytes
                 && body <= self.limits.max_input_bytes
@@ -73,10 +79,15 @@ impl Order {
             (layer as usize) < self.bounds.layers.len(),
             "corrupt spool layer"
         );
-        let xy = [
-            f64::from_le_bytes(b[12..20].try_into().unwrap()),
-            f64::from_le_bytes(b[20..28].try_into().unwrap()),
-        ];
+        let x_bytes: [u8; 8] = b
+            .get(12..20)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| crate::Error::format("truncated spool prefix"))?;
+        let y_bytes: [u8; 8] = b
+            .get(20..28)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| crate::Error::format("truncated spool prefix"))?;
+        let xy = [f64::from_le_bytes(x_bytes), f64::from_le_bytes(y_bytes)];
         let m = if self.mode == Partition::Sequential {
             0
         } else if !xy[0].is_finite() {
@@ -134,7 +145,7 @@ impl Order {
                 let h = self.parse(&data[pos..])?;
                 let end = pos
                     .checked_add(PREFIX + h.header + h.body)
-                    .ok_or_else(|| anyhow::anyhow!("spool offset overflow"))?;
+                    .ok_or_else(|| crate::Error::format("spool offset overflow"))?;
                 ensure!(end as u64 <= bytes - base, "truncated spool record");
                 if end > n {
                     // A single large record already forms a sorted run.

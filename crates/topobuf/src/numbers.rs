@@ -1,6 +1,6 @@
 //! Reject silent decimal precision loss in JSON numeric attributes.
 use crate::Result;
-use anyhow::{ensure, Context};
+use crate::error::{ResultExt, ensure};
 use serde_json::Value;
 
 // Normalize decimal value without expanding arbitrarily large exponents.
@@ -36,8 +36,10 @@ pub fn float64(value: &Value) -> Result<f64> {
         .context("attribute cannot be represented by Float64")?;
     ensure!(f.is_finite(), "non-finite attribute");
     let canonical = serde_json::Number::from_f64(f).context("non-finite attribute")?;
-    ensure!(decimal(&n.to_string())? == decimal(&canonical.to_string())?,
-        "numeric attribute would lose decimal precision; supply a decimal string or an exact supported integer");
+    ensure!(
+        decimal(&n.to_string())? == decimal(&canonical.to_string())?,
+        "numeric attribute would lose decimal precision; supply a decimal string or an exact supported integer"
+    );
     Ok(f)
 }
 

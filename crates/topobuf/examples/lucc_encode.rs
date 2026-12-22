@@ -1,12 +1,12 @@
 //! Benchmark-only entry point with an explicit 8-million-coordinate input budget.
-use anyhow::{Context, Result};
-use std::{fs, io::BufWriter};
-use topobuf::{geojson, topojson, write_dataset, EncodeOptions};
-fn main() -> Result<()> {
+use std::{error::Error, fs, io::BufWriter};
+use topobuf::{EncodeOptions, geojson, topojson, write_dataset};
+
+fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
-    let mode = args.get(1).context("mode required")?;
-    let input = args.get(2).context("input required")?;
-    let output = args.get(3).context("output required")?;
+    let mode = args.get(1).ok_or("mode required")?;
+    let input = args.get(2).ok_or("input required")?;
+    let output = args.get(3).ok_or("output required")?;
     let mut options = EncodeOptions::default();
     options.limits.max_coordinates = 8_000_000;
     options.limits.max_expanded_coordinates = 16_000_000;

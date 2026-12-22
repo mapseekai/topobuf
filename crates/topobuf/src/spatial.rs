@@ -1,5 +1,5 @@
 //! Spatial clustering for writers and a packed hierarchy over file-order chunk bounds.
-use crate::{proto::ChunkIndexEntry, Dataset, Feature};
+use crate::{Dataset, Feature, proto::ChunkIndexEntry};
 
 pub(crate) type Rect = [f64; 4];
 pub(crate) const EMPTY: Rect = [
@@ -48,6 +48,7 @@ fn key(v: f64, lo: f64, hi: f64) -> u32 {
 }
 
 /// Physical layout chosen by the high-level writers.
+#[non_exhaustive]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum Partition {
     /// One Morton order over all layers.

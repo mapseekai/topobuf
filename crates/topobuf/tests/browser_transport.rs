@@ -1,7 +1,13 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic on unexpected errors"
+)]
 use prost::Message;
 use serde_json::json;
 use std::io::Cursor;
-use topobuf::{columnar, proto, transport, *};
+use topobuf::{
+    Compression, EncodeOptions, Limits, Reader, codec, columnar, encode, geojson, proto, transport,
+};
 fn fixture() -> (proto::DatasetMetadata, proto::Chunk, Vec<u8>) {
     let ds=geojson::from_value(&json!({"type":"FeatureCollection","features":[
         {"type":"Feature","properties":{"v":1},"geometry":{"type":"LineString","coordinates":[[0,0],[1,0],[1,1]]}},
@@ -135,10 +141,10 @@ fn malformed_catalog_input_returns_errors_not_panics() {
     let l = Limits::default();
     for n in 0..128 {
         let bytes = vec![0u8; n];
-        assert!(std::panic::catch_unwind(|| transport::catalog(
-            &bytes, &bytes, &bytes, n as u64, &l
-        ))
-        .unwrap()
-        .is_err());
+        assert!(
+            std::panic::catch_unwind(|| transport::catalog(&bytes, &bytes, &bytes, n as u64, &l))
+                .unwrap()
+                .is_err()
+        );
     }
 }

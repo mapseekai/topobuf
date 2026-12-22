@@ -2,7 +2,7 @@
 use crate::{error, js};
 use js_sys::{
     Array, BigInt64Array, BigUint64Array, Float32Array, Float64Array, Int32Array, Object, Reflect,
-    Uint32Array, Uint8Array,
+    Uint8Array, Uint32Array,
 };
 use topobuf::proto;
 use wasm_bindgen::prelude::*;

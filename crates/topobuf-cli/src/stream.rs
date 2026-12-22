@@ -1,5 +1,16 @@
 //! Incremental output adapters: never collect the whole dataset.
-use super::*;
+use crate::{Decode, atomic_output};
+use anyhow::{Context, Result, ensure};
+use serde_json::json;
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+};
+use topobuf::{
+    Dimensions, Reader,
+    geojson::CrsOutput,
+    wkb::{self, Dialect, Endian},
+};
 
 pub(super) fn decode(args: &Decode, reader: &mut Reader<File>) -> Result<()> {
     ensure!(
@@ -37,7 +48,12 @@ pub(super) fn decode(args: &Decode, reader: &mut Reader<File>) -> Result<()> {
     atomic_output(&args.output, args.force, |file| {
         let mut out = BufWriter::new(file);
         if args.to == "geojson" {
-            let root = topobuf::geojson::to_value(&context, args.allow_native_json)?;
+            let crs_output = if args.allow_native_json {
+                CrsOutput::Native
+            } else {
+                CrsOutput::Rfc7946
+            };
+            let root = topobuf::geojson::to_value(&context, crs_output)?;
             out.write_all(b"{")?;
             for (key, value) in root.as_object().context("GeoJSON context object")? {
                 if key == "features" {
@@ -96,7 +112,28 @@ pub(super) fn single(args: &Decode, reader: &mut Reader<File>) -> Result<()> {
         "layer not found or dataset has no layers"
     );
     let mut ordinal = args.feature_index.unwrap_or(0) as u64;
-    let feature = if args.bbox.is_none() {
+    let feature = if let Some(b) = &args.bbox {
+        let indexes =
+            reader.query_bbox(b.as_slice().try_into().context("bbox needs four values")?)?;
+        let mut chosen = None;
+        let mut count = 0u64;
+        for schema in &schemas {
+            reader.for_each_feature(&indexes, &[schema.id], |_, feature| {
+                if count == ordinal {
+                    chosen = Some(feature);
+                }
+                count = count
+                    .checked_add(1)
+                    .ok_or_else(|| std::io::Error::other("feature count overflow"))?;
+                Ok(())
+            })?;
+        }
+        ensure!(
+            args.feature_index.is_some() || count == 1,
+            "single output requires one selected feature or --feature-index"
+        );
+        chosen.context("feature index out of range")?
+    } else {
         let count = schemas.iter().try_fold(0u64, |n, s| {
             n.checked_add(s.feature_count)
                 .context("feature count overflow")
@@ -116,26 +153,6 @@ pub(super) fn single(args: &Decode, reader: &mut Reader<File>) -> Result<()> {
         }
         let (layer, row) = target.context("feature index out of range")?;
         reader.feature_at(layer, row)?
-    } else {
-        let b = args.bbox.as_ref().unwrap();
-        let indexes =
-            reader.query_bbox(b.as_slice().try_into().context("bbox needs four values")?)?;
-        let mut chosen = None;
-        let mut count = 0u64;
-        for schema in &schemas {
-            reader.for_each_feature(&indexes, &[schema.id], |_, feature| {
-                if count == ordinal {
-                    chosen = Some(feature);
-                }
-                count = count.checked_add(1).context("feature count overflow")?;
-                Ok(())
-            })?;
-        }
-        ensure!(
-            args.feature_index.is_some() || count == 1,
-            "single output requires one selected feature or --feature-index"
-        );
-        chosen.context("feature index out of range")?
     };
     let geometry = feature
         .geometry
@@ -154,7 +171,7 @@ pub(super) fn single(args: &Decode, reader: &mut Reader<File>) -> Result<()> {
     let reference = topobuf::SpatialReference::from_proto(reader.metadata().crs.as_ref())?;
     let bytes = wkb::encode_ref(
         geometry,
-        reader.metadata().dimensions,
+        Dimensions::try_from(reader.metadata().dimensions)?,
         reference.ewkb_srid(),
         dialect,
         endian,

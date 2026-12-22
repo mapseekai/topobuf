@@ -1,6 +1,10 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic on unexpected errors"
+)]
 use postgres::{Client, NoTls};
-use topobuf::{decode, EncodeOptions, Limits};
-use topobuf_postgis::{ExportOptions, Source};
+use topobuf::{EncodeOptions, Limits, decode};
+use topobuf_postgis::ExportOptions;
 
 fn client() -> Client {
     Client::connect(
@@ -10,14 +14,13 @@ fn client() -> Client {
     .unwrap()
 }
 fn table(name: &str) -> topobuf::Dataset {
-    let mut settings = ExportOptions::query(String::new());
-    settings.allow_plaintext = true;
-    settings.source = Source::Table {
-        schema: "public".into(),
-        table: name.into(),
-        geometry: "geom".into(),
-        id: Some("id".into()),
-    };
+    let settings = ExportOptions::table(
+        "public".into(),
+        name.into(),
+        "geom".into(),
+        Some("id".into()),
+    )
+    .with_allow_plaintext(true);
     let bytes = topobuf_postgis::export(
         &std::env::var("TOPOBUF_TEST_DATABASE_URL").unwrap(),
         &settings,
@@ -36,14 +39,15 @@ fn numeric_domains_keep_exact_decimal_strings() {
     let p = &ds.layers[0].features[0].properties;
     assert_eq!(p["plain"].as_str(), Some("12345678901234567890.12345678"));
     assert_eq!(p["custom"], p["plain"]);
-    assert!(ds
-        .schemas
-        .values()
-        .next()
-        .unwrap()
-        .properties
-        .iter()
-        .all(|p| p.r#type == 8));
+    assert!(
+        ds.schemas
+            .values()
+            .next()
+            .unwrap()
+            .properties
+            .iter()
+            .all(|p| p.r#type == 8)
+    );
 }
 #[test]
 #[ignore = "requires explicit disposable PostGIS database"]
@@ -52,11 +56,14 @@ fn empty_and_null_xyz_tables_keep_schema() {
     c.batch_execute("CREATE TABLE repair_empty (id bigint,n bigint,geom geometry(PointZ,4326)); CREATE TABLE repair_null (LIKE repair_empty); INSERT INTO repair_null VALUES(1,NULL,NULL);").unwrap();
     for name in ["repair_empty", "repair_null"] {
         let ds = table(name);
-        assert_eq!(ds.dimensions, 3);
+        assert_eq!(ds.dimensions, topobuf::Dimensions::Xyz);
         assert_eq!(ds.srid, Some(4326));
         assert_eq!(ds.layers.len(), 1);
         assert_eq!(ds.schemas.values().next().unwrap().properties[0].r#type, 4);
-        assert_eq!(ds.schemas.values().next().unwrap().id_type, 3);
+        assert_eq!(
+            ds.schemas.values().next().unwrap().id_type,
+            topobuf::IdKind::Int64
+        );
         if name == "repair_empty" {
             assert_eq!(ds.feature_count(), 0);
         } else {
@@ -76,7 +83,7 @@ fn database_local_srid_and_real_authority_are_distinct() {
     let g = ds.layers[0].features[0].geometry.as_ref().unwrap();
     let out = topobuf::wkb::encode_ref(
         g,
-        2,
+        topobuf::Dimensions::Xy,
         ds.reference().ewkb_srid(),
         topobuf::wkb::Dialect::Ewkb,
         topobuf::wkb::Endian::Little,

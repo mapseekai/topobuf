@@ -1,10 +1,17 @@
-use serde_json::{json, Value};
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic on unexpected errors"
+)]
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use topobuf::{
+    Dataset, Dimensions, EncodeOptions, Feature, Geometry, GeometryKind, Layer, Limits, Reader,
     codec::{self, ChunkInput},
-    spool::Spool,
-    *,
+    decode, encode,
+    geojson::{self, CrsOutput},
+    spool::{Spool, SpoolOptions},
+    topojson, wkb,
 };
 
 fn sample(value: Value) -> Dataset {
@@ -39,7 +46,9 @@ fn decimal_rounding_is_rejected() {
         "9007199254740993.0",
         "0.100000000000000001",
     ] {
-        let input=format!("{{\"type\":\"Feature\",\"geometry\":{{\"type\":\"Point\",\"coordinates\":[1,2]}},\"properties\":{{\"v\":{text}}}}}");
+        let input = format!(
+            "{{\"type\":\"Feature\",\"geometry\":{{\"type\":\"Point\",\"coordinates\":[1,2]}},\"properties\":{{\"v\":{text}}}}}"
+        );
         assert!(
             geojson::from_slice(input.as_bytes(), "data", None, &Limits::default()).is_err(),
             "{text}"
@@ -63,17 +72,17 @@ fn decimal_equivalent_notation_and_float32_checks() {
 fn empty_xyz_topojson_retains_complete_context() {
     let mut ds = Dataset {
         name: "empty-xyz".into(),
-        dimensions: 3,
+        dimensions: Dimensions::Xyz,
         wkt: "LOCAL_CS[\"grid\"]".into(),
         layers: vec![
             Layer {
                 name: "z".into(),
-                geometry_type: 1,
+                geometry_type: GeometryKind::Point,
                 features: vec![Feature::new(Geometry::Point(None))],
             },
             Layer {
                 name: "a".into(),
-                geometry_type: 5,
+                geometry_type: GeometryKind::Polygon,
                 features: vec![],
             },
         ],
@@ -99,17 +108,23 @@ fn spool_keeps_wkt_empty_layers_and_schema() {
     ds.schemas.get_mut("data").unwrap().properties[0].r#type = 4;
     let mut s = Spool::new(
         Cursor::new(Vec::new()),
-        "other".into(),
-        None,
-        None,
-        Limits::default(),
+        SpoolOptions {
+            name: "other".into(),
+            ..Default::default()
+        },
     )
     .unwrap();
-    s.observe_context(&ds, Some(2)).unwrap();
+    s.observe_context(&ds, Some(Dimensions::Xy)).unwrap();
     for l in &ds.layers {
         for f in &l.features {
-            s.push_feature(&l.name, l.geometry_type, f.clone(), Some(2), None)
-                .unwrap();
+            s.push_feature(
+                &l.name,
+                l.geometry_type,
+                f.clone(),
+                Some(Dimensions::Xy),
+                None,
+            )
+            .unwrap();
         }
     }
     let bytes = s.write_to(Vec::new(), &EncodeOptions::default()).unwrap();
@@ -181,7 +196,7 @@ fn adaptive_chunks_fit_decoder_budget() {
 fn standalone_ewkb_source_id_is_not_assumed_epsg() {
     let w = wkb::WkbGeometry {
         geometry: Geometry::Point(Some([1.0, 2.0, 0.0])),
-        dimensions: 2,
+        dimensions: Dimensions::Xy,
         srid: Some(910001),
     };
     let raw = wkb::encode(&w, wkb::Dialect::Ewkb, wkb::Endian::Little).unwrap();
@@ -229,12 +244,14 @@ fn incremental_reader_and_callback_cancellation() {
     assert!(reader.feature_at(0, 10).is_err());
     assert!(reader.for_each_feature(&[], &[9], |_, _| Ok(())).is_err());
     let mut calls = 0;
-    assert!(reader
-        .for_each_feature(&indexes, &[0], |_, _| {
-            calls += 1;
-            Err(anyhow::anyhow!("cancelled"))
-        })
-        .is_err());
+    assert!(
+        reader
+            .for_each_feature(&indexes, &[0], |_, _| {
+                calls += 1;
+                Err(std::io::Error::other("cancelled").into())
+            })
+            .is_err()
+    );
     assert_eq!(calls, 1);
 }
 
@@ -243,7 +260,7 @@ fn typed_columns_survive_geojson_and_topojson() {
     for (kind, value) in [(9, json!(123456789)), (6, json!(0.5)), (4, Value::Null)] {
         let mut ds = sample(value);
         ds.schemas.get_mut("data").unwrap().properties[0].r#type = kind;
-        let json = geojson::to_value(&ds, false).unwrap();
+        let json = geojson::to_value(&ds, CrsOutput::Rfc7946).unwrap();
         let back = geojson::from_value(&json, "unused", None, &Limits::default()).unwrap();
         assert_eq!(rt(&back), ds);
         let json = topojson::to_value(&ds, &EncodeOptions::default()).unwrap();
@@ -261,27 +278,13 @@ fn typed_columns_survive_geojson_and_topojson() {
 fn contradictory_spool_context_is_rejected() {
     let mut ds = sample(Value::Null);
     ds.metadata.insert("origin".into(), "first".into());
-    let mut s = Spool::new(
-        Cursor::new(Vec::new()),
-        String::new(),
-        None,
-        None,
-        Limits::default(),
-    )
-    .unwrap();
-    s.observe_context(&ds, Some(2)).unwrap();
+    let mut s = Spool::new(Cursor::new(Vec::new()), SpoolOptions::default()).unwrap();
+    s.observe_context(&ds, Some(Dimensions::Xy)).unwrap();
     ds.metadata.insert("origin".into(), "second".into());
-    assert!(s.observe_context(&ds, Some(2)).is_err());
-    let mut s = Spool::new(
-        Cursor::new(Vec::new()),
-        String::new(),
-        None,
-        None,
-        Limits::default(),
-    )
-    .unwrap();
-    s.observe_context(&ds, Some(2)).unwrap();
+    assert!(s.observe_context(&ds, Some(Dimensions::Xy)).is_err());
+    let mut s = Spool::new(Cursor::new(Vec::new()), SpoolOptions::default()).unwrap();
+    s.observe_context(&ds, Some(Dimensions::Xy)).unwrap();
     ds.srid = None;
     ds.wkt = "LOCAL_CS[\"other\"]".into();
-    assert!(s.observe_context(&ds, Some(2)).is_err());
+    assert!(s.observe_context(&ds, Some(Dimensions::Xy)).is_err());
 }

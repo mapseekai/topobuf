@@ -1,12 +1,11 @@
 //! Count stored arcs with multiple references and with multiple owning layers.
-use anyhow::{Context, Result};
-use std::fs::File;
-use topobuf::{proto::layer::Geometry as G, Limits, Reader};
+use std::{error::Error, fs::File};
+use topobuf::{Limits, Reader, proto::layer::Geometry as G};
 
-fn main() -> Result<()> {
+fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args_os()
         .nth(1)
-        .context("expected a TopoBuf file")?;
+        .ok_or("expected a TopoBuf file")?;
     let mut reader = Reader::open(File::open(path)?, Limits::default())?;
     let chunks = reader.index().entries.len();
     let (mut stored, mut shared, mut cross, mut references) = (0usize, 0usize, 0usize, 0usize);
@@ -14,11 +13,11 @@ fn main() -> Result<()> {
         let chunk = reader.read_chunk_proto(i)?;
         let n = chunk
             .arcs
-            .context("missing arc table")?
+            .ok_or("missing arc table")?
             .offsets
             .len()
             .checked_sub(1)
-            .context("invalid offsets")?;
+            .ok_or("invalid offsets")?;
         let mut owners = vec![(None, false, false); n];
         stored += n;
         for layer in chunk.layers {
@@ -33,7 +32,7 @@ fn main() -> Result<()> {
             for r in refs {
                 let (first, reused, mixed) = owners
                     .get_mut((r >> 1) as usize)
-                    .context("invalid arc reference")?;
+                    .ok_or("invalid arc reference")?;
                 *reused |= first.is_some();
                 *mixed |= *first.get_or_insert(layer.layer_id) != layer.layer_id;
             }

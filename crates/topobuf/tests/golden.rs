@@ -1,4 +1,8 @@
-use topobuf::{decode, Limits};
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic on unexpected errors"
+)]
+use topobuf::{Limits, decode};
 #[test]
 fn legacy_point_is_not_claimed_lossless() {
     let error = decode(
@@ -10,11 +14,13 @@ fn legacy_point_is_not_claimed_lossless() {
 }
 #[test]
 fn legacy_adjacent_is_not_claimed_lossless() {
-    assert!(decode(
-        include_bytes!("fixtures/adjacent-v01.topobuf"),
-        &Limits::default()
-    )
-    .is_err());
+    assert!(
+        decode(
+            include_bytes!("fixtures/adjacent-v01.topobuf"),
+            &Limits::default()
+        )
+        .is_err()
+    );
 }
 
 fn verify_exact_binary(encoded: &[u8], original: &[u8]) {

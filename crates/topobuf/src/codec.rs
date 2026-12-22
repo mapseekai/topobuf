@@ -1,40 +1,62 @@
+//! Chunk-level encoding, validation, and decoding between in-memory datasets and protobuf.
+
 use crate::{
-    columns,
+    EncodeOptions, Result, SpatialReference, columns,
     coordinates::{self, Float64Codec},
-    model::*,
+    error::{ResultExt, bail, ensure},
+    model::{
+        BitCoord, Dataset, Dimensions, Feature, Geometry, GeometryKind, IdKind, Limits,
+        validate_geometry,
+    },
     proto,
-    topology::ArcBuilder,
-    Result,
 };
-use anyhow::{bail, ensure, Context};
 use std::collections::BTreeSet;
 
+/// Borrowed slice of consecutive features belonging to a single layer inside a chunk.
+#[derive(Debug)]
 pub struct ChunkInput<'a> {
+    /// Target layer schema index.
     pub layer_id: u32,
+    /// Starting row index within the layer.
     pub row_start: u64,
+    /// Ordered features encoded into this chunk.
     pub features: &'a [Feature],
 }
+
+/// Decoded features belonging to one layer within a chunk.
 #[derive(Debug)]
 pub struct DecodedLayer {
+    /// Layer schema index.
     pub layer_id: u32,
+    /// Starting row index within the layer.
     pub row_start: u64,
+    /// Decoded feature rows in order.
     pub features: Vec<Feature>,
 }
+
+/// Validated, decoded chunk contents returned by [`decode_chunk`] and `Reader::read_chunk`.
 #[derive(Debug)]
 pub struct DecodedChunk {
+    /// Sequential chunk identifier.
     pub id: u32,
+    /// Decoded layers contained in this chunk.
     pub layers: Vec<DecodedLayer>,
+    /// Number of unique shared arcs stored in the chunk.
     pub arc_count: usize,
+    /// Total number of stored coordinate positions across arcs and point buffers.
     pub stored_coordinates: usize,
+    /// Optional chunk bounding box.
     pub bbox: Option<proto::BoundingBox>,
 }
 
-pub fn metadata(
-    dataset: &Dataset,
-    options: &crate::EncodeOptions,
-) -> Result<proto::DatasetMetadata> {
+/// Builds and validates [`proto::DatasetMetadata`] from an in-memory [`Dataset`].
+///
+/// # Errors
+///
+/// Returns an error if `dataset` fails validation, schema inference, or CRS encoding.
+pub fn metadata(dataset: &Dataset, options: &EncodeOptions) -> Result<proto::DatasetMetadata> {
     dataset.validate(&options.limits)?;
-    let coordinate_codec = Float64Codec::new(dataset.dimensions)?;
+    let coordinate_codec = Float64Codec::new(dataset.dimensions);
     let mut bbox = None;
     if let Some(bounds) = dataset.bounds() {
         for p in bounds {
@@ -47,7 +69,7 @@ pub fn metadata(
     }
     let m = proto::DatasetMetadata {
         name: dataset.name.clone(),
-        dimensions: dataset.dimensions,
+        dimensions: dataset.dimensions.as_u32(),
         coordinate_encoding: proto::CoordinateEncoding::Float64Bits as i32,
         crs: dataset.reference().to_proto()?,
         metadata: dataset.metadata.clone(),
@@ -58,8 +80,13 @@ pub fn metadata(
     Ok(m)
 }
 
+/// Validates dataset-level protobuf metadata against TopoBuf 0.2 rules and `limits`.
+///
+/// # Errors
+///
+/// Returns an error if dimensions, encoding, CRS, bounding box, or layer schemas are invalid.
 pub fn validate_metadata(m: &proto::DatasetMetadata, limits: &Limits) -> Result<()> {
-    Float64Codec::new(m.dimensions)?;
+    let dimensions = Dimensions::try_from(m.dimensions)?;
     ensure!(
         m.coordinate_encoding == proto::CoordinateEncoding::Float64Bits as i32,
         "TopoBuf 0.2 requires FLOAT64_BITS coordinate encoding"
@@ -69,18 +96,18 @@ pub fn validate_metadata(m: &proto::DatasetMetadata, limits: &Limits) -> Result<
         "layer schema limit exceeded"
     );
     if let Some(b) = &m.bbox {
-        coordinates::validate_bounds(b, m.dimensions)?;
+        coordinates::validate_bounds(b, dimensions)?;
     }
-    crate::SpatialReference::from_proto(m.crs.as_ref())?;
+    SpatialReference::from_proto(m.crs.as_ref())?;
     let mut names = BTreeSet::new();
     for (id, s) in m.layers.iter().enumerate() {
         ensure!(
             s.id as usize == id,
             "layer IDs must be consecutive schema indexes"
         );
-        kind_name(s.geometry_type)?;
+        GeometryKind::try_from(s.geometry_type)?;
         ensure!(names.insert(&s.name), "duplicate layer schema name");
-        ensure!((0..=3).contains(&s.id_type), "unknown ID type");
+        IdKind::try_from(s.id_type)?;
         ensure!(
             s.properties.len() <= limits.max_properties,
             "property schema limit exceeded"
@@ -101,28 +128,29 @@ fn push_offset(out: &mut Vec<u32>, length: usize) -> Result<()> {
     Ok(())
 }
 fn geometry_buffer(
-    kind: i32,
+    kind: GeometryKind,
     geometries: &[Option<Geometry<BitCoord>>],
-    arcs: &mut ArcBuilder,
-    d: u32,
+    arcs: &mut crate::topology::ArcBuilder,
+    d: Dimensions,
 ) -> Result<proto::layer::Geometry> {
     let mut go = vec![0];
     let mut po = vec![0];
     let mut ro = vec![0];
     let mut refs = vec![];
     let mut coordinates = vec![];
+    let dims = d.as_usize();
     for g in geometries {
         if let Some(g) = g {
             ensure!(g.kind() == kind, "geometry kind mismatch");
             match g {
                 Geometry::Point(p) => {
                     if let Some(p) = p {
-                        coordinates.extend_from_slice(&p[..d as usize]);
+                        coordinates.extend_from_slice(&p[..dims]);
                     }
                 }
                 Geometry::MultiPoint(p) => {
                     for p in p {
-                        coordinates.extend_from_slice(&p[..d as usize]);
+                        coordinates.extend_from_slice(&p[..dims]);
                     }
                 }
                 Geometry::LineString(p) => refs.extend(arcs.references(p)?),
@@ -150,48 +178,51 @@ fn geometry_buffer(
             }
         }
         let end = match kind {
-            1 | 2 => coordinates.len() / d as usize,
-            3 => refs.len(),
-            4 | 6 => po.len() - 1,
-            5 => ro.len() - 1,
-            _ => bail!("unknown geometry kind"),
+            GeometryKind::Point | GeometryKind::MultiPoint => coordinates.len() / dims,
+            GeometryKind::LineString => refs.len(),
+            GeometryKind::MultiLineString | GeometryKind::MultiPolygon => po.len() - 1,
+            GeometryKind::Polygon => ro.len() - 1,
         };
         push_offset(&mut go, end)?;
     }
     use proto::layer::Geometry as G;
     Ok(match kind {
-        1 => G::Points(proto::PointGeometry {
+        GeometryKind::Point => G::Points(proto::PointGeometry {
             geometry_offsets: go,
             coordinates,
         }),
-        2 => G::Multipoints(proto::MultiPointGeometry {
+        GeometryKind::MultiPoint => G::Multipoints(proto::MultiPointGeometry {
             geometry_offsets: go,
             coordinates,
         }),
-        3 => G::Lines(proto::LineGeometry {
+        GeometryKind::LineString => G::Lines(proto::LineGeometry {
             geometry_offsets: go,
             arc_refs: refs,
         }),
-        4 => G::Multilines(proto::MultiLineGeometry {
+        GeometryKind::MultiLineString => G::Multilines(proto::MultiLineGeometry {
             geometry_offsets: go,
             part_offsets: po,
             arc_refs: refs,
         }),
-        5 => G::Polygons(proto::PolygonGeometry {
+        GeometryKind::Polygon => G::Polygons(proto::PolygonGeometry {
             geometry_offsets: go,
             ring_offsets: ro,
             arc_refs: refs,
         }),
-        6 => G::Multipolygons(proto::MultiPolygonGeometry {
+        GeometryKind::MultiPolygon => G::Multipolygons(proto::MultiPolygonGeometry {
             geometry_offsets: go,
             polygon_offsets: po,
             ring_offsets: ro,
             arc_refs: refs,
         }),
-        _ => bail!("unknown geometry kind"),
     })
 }
 
+/// Encodes one chunk of layer slices into a validated protobuf [`proto::Chunk`].
+///
+/// # Errors
+///
+/// Returns an error if metadata, row bounds, properties, geometries, or budgets are invalid.
 pub fn encode_chunk(
     id: u32,
     inputs: &[ChunkInput<'_>],
@@ -199,7 +230,8 @@ pub fn encode_chunk(
     limits: &Limits,
 ) -> Result<proto::Chunk> {
     validate_metadata(m, limits)?;
-    let coordinate_codec = Float64Codec::new(m.dimensions)?;
+    let dimensions = Dimensions::try_from(m.dimensions)?;
+    let coordinate_codec = Float64Codec::new(dimensions);
     let mut encoded_geometries = Vec::new();
     let mut ids = BTreeSet::new();
     let mut n = 0usize;
@@ -239,7 +271,7 @@ pub fn encode_chunk(
                     input_coordinates <= limits.max_coordinates,
                     "chunk input coordinate budget exceeded",
                 )?;
-                validate_geometry(g, m.dimensions, limits)?;
+                validate_geometry(g, dimensions, limits)?;
             }
         }
         encoded_geometries.push(
@@ -255,7 +287,7 @@ pub fn encode_chunk(
                 .collect::<Result<Vec<_>>>()?,
         );
     }
-    let mut arcs = ArcBuilder::new(
+    let mut arcs = crate::topology::ArcBuilder::new(
         encoded_geometries
             .iter()
             .flatten()
@@ -269,22 +301,18 @@ pub fn encode_chunk(
     };
     for (input, gs) in inputs.iter().zip(&encoded_geometries) {
         let s = &m.layers[input.layer_id as usize];
+        let kind = GeometryKind::try_from(s.geometry_type)?;
         let mut bbox = None;
         for g in gs.iter().flatten() {
-            g.visit(&mut |p| coordinates::extend_bounds(&mut bbox, p, m.dimensions));
+            g.visit(&mut |p| coordinates::extend_bounds(&mut bbox, p, dimensions));
         }
-        coordinates::union_bounds(&mut chunk.bbox, &bbox);
+        coordinates::union_bounds(&mut chunk.bbox, bbox.as_ref());
         chunk.layers.push(proto::Layer {
             name: dict.intern(&s.name)?,
             geometry_type: s.geometry_type,
             feature_count: input.features.len().try_into()?,
             ids: Some(columns::encode_ids(input.features, s.id_type, &mut dict)?),
-            geometry: Some(geometry_buffer(
-                s.geometry_type,
-                gs,
-                &mut arcs,
-                m.dimensions,
-            )?),
+            geometry: Some(geometry_buffer(kind, gs, &mut arcs, dimensions)?),
             properties: columns::encode_properties(input.features, s, &mut dict)?,
             bbox,
             layer_id: input.layer_id,
@@ -292,15 +320,20 @@ pub fn encode_chunk(
             geometry_validity: columns::bitmap(&gs.iter().map(Option::is_some).collect::<Vec<_>>()),
         });
     }
-    chunk.arcs = Some(arcs.finish(m.dimensions)?);
+    chunk.arcs = Some(arcs.finish(dimensions)?);
     chunk.strings = Some(dict.finish());
     ensure!(
-        coordinates::contains(&m.bbox, &chunk.bbox),
+        coordinates::contains(m.bbox.as_ref(), chunk.bbox.as_ref()),
         "encoded chunk exceeds dataset bbox"
     );
     Ok(chunk)
 }
 
+/// Validates that an offset table starts at `0`, ends at `target`, and is nondecreasing.
+///
+/// # Errors
+///
+/// Returns an error if the length, endpoints, or monotonicity checks fail.
 pub fn validate_offsets(offsets: &[u32], count: usize, target: usize) -> Result<()> {
     ensure!(
         offsets.len() == count.checked_add(1).context("offset length overflow")?,
@@ -375,13 +408,12 @@ impl GeometryDecoder<'_> {
             }
         }
         if ring {
+            let (Some(first), Some(last)) = (out.first(), out.last()) else {
+                bail!("ring is too short or not closed");
+            };
             ensure!(
                 out.len() >= 4
-                    && coordinates::same_position(
-                        &out[0],
-                        out.last().unwrap(),
-                        self.coordinate_codec.dimensions
-                    ),
+                    && coordinates::same_position(first, last, self.coordinate_codec.dimensions()),
                 "ring is too short or not closed"
             );
         } else {
@@ -391,7 +423,7 @@ impl GeometryDecoder<'_> {
     }
     fn points(&mut self, coords: &[u64], range: std::ops::Range<usize>) -> Result<Vec<BitCoord>> {
         self.charge(range.len())?;
-        let d = self.coordinate_codec.dimensions as usize;
+        let d = self.coordinate_codec.dimensions().as_usize();
         let mut out = Vec::with_capacity(range.len());
         for i in range {
             let mut p = [0; 3];
@@ -408,7 +440,7 @@ impl GeometryDecoder<'_> {
             .as_ref()
             .context("missing geometry buffers")?;
         columns::validate_bitmap(&layer.geometry_validity, n)?;
-        let d = self.coordinate_codec.dimensions as usize;
+        let d = self.coordinate_codec.dimensions().as_usize();
         let (go, kind) = match geom {
             G::Points(g) => {
                 ensure!(g.coordinates.len() % d == 0, "misaligned point buffer");
@@ -507,13 +539,20 @@ impl GeometryDecoder<'_> {
     }
 }
 
+/// Structurally validates and decodes a protobuf [`proto::Chunk`] into features.
+///
+/// # Errors
+///
+/// Returns an error if metadata, offsets, arcs, properties, bounds, or budgets are invalid.
 pub fn decode_chunk(
     chunk: &proto::Chunk,
     m: &proto::DatasetMetadata,
     limits: &Limits,
 ) -> Result<DecodedChunk> {
     validate_metadata(m, limits)?;
-    let coordinate_codec = Float64Codec::new(m.dimensions)?;
+    let dimensions = Dimensions::try_from(m.dimensions)?;
+    let dims = dimensions.as_usize();
+    let coordinate_codec = Float64Codec::new(dimensions);
     let strings = chunk.strings.as_ref().context("missing string table")?;
     ensure!(
         strings.values.first().is_some_and(String::is_empty),
@@ -529,10 +568,10 @@ pub fn decode_chunk(
     ensure!(arc_count <= limits.max_arcs, "arc count limit exceeded");
     validate_offsets(&table.offsets, arc_count, table.coordinates.len())?;
     crate::budget::require(
-        table.coordinates.len() / m.dimensions as usize <= limits.max_coordinates,
+        table.coordinates.len() / dims <= limits.max_coordinates,
         "stored coordinate limit exceeded",
     )?;
-    let mut stored_coordinates = table.coordinates.len() / m.dimensions as usize;
+    let mut stored_coordinates = table.coordinates.len() / dims;
     for layer in &chunk.layers {
         use proto::layer::Geometry as G;
         let scalars = match &layer.geometry {
@@ -540,12 +579,9 @@ pub fn decode_chunk(
             Some(G::Multipoints(g)) => g.coordinates.len(),
             _ => 0,
         };
-        ensure!(
-            scalars.is_multiple_of(m.dimensions as usize),
-            "misaligned point coordinates"
-        );
+        ensure!(scalars.is_multiple_of(dims), "misaligned point coordinates");
         stored_coordinates = stored_coordinates
-            .checked_add(scalars / m.dimensions as usize)
+            .checked_add(scalars / dims)
             .context("stored coordinate count overflow")?;
     }
     crate::budget::require(
@@ -555,7 +591,7 @@ pub fn decode_chunk(
     let estimated_base = estimate_decoded_base(chunk, m.dimensions, limits)?;
     let mut arcs = Vec::with_capacity(arc_count);
     for id in 0..arc_count {
-        let arc = coordinates::decoded_arc(table, id, m.dimensions)?;
+        let arc = coordinates::decoded_arc(table, id, dimensions)?;
         ensure!(arc.len() >= 2, "arc must have at least two positions");
         for p in &arc {
             coordinate_codec.restore(p)?;
@@ -639,13 +675,13 @@ pub fn decode_chunk(
         let mut features = Vec::with_capacity(n);
         for ((g, id), properties) in geometries.into_iter().zip(ids).zip(properties) {
             let geometry = if let Some(g) = g {
-                g.visit(&mut |p| coordinates::extend_bounds(&mut bbox, p, m.dimensions));
+                g.visit(&mut |p| coordinates::extend_bounds(&mut bbox, p, dimensions));
                 Some(g.try_map(&mut |p| coordinate_codec.restore(p))?)
             } else {
                 None
             };
             if let Some(g) = &geometry {
-                validate_geometry(g, m.dimensions, limits)?;
+                validate_geometry(g, dimensions, limits)?;
             }
             features.push(Feature {
                 id,
@@ -654,13 +690,13 @@ pub fn decode_chunk(
             });
         }
         if let Some(b) = &layer.bbox {
-            coordinates::validate_bounds(b, m.dimensions)?;
+            coordinates::validate_bounds(b, dimensions)?;
         }
         ensure!(
-            coordinates::contains(&layer.bbox, &bbox),
+            coordinates::contains(layer.bbox.as_ref(), bbox.as_ref()),
             "layer bbox does not contain geometry"
         );
-        coordinates::union_bounds(&mut actual_chunk_bbox, &bbox);
+        coordinates::union_bounds(&mut actual_chunk_bbox, bbox.as_ref());
         result.layers.push(DecodedLayer {
             layer_id: layer.layer_id,
             row_start: layer.row_start,
@@ -668,14 +704,14 @@ pub fn decode_chunk(
         });
     }
     if let Some(b) = &chunk.bbox {
-        coordinates::validate_bounds(b, m.dimensions)?;
+        coordinates::validate_bounds(b, dimensions)?;
     }
     ensure!(
-        coordinates::contains(&chunk.bbox, &actual_chunk_bbox),
+        coordinates::contains(chunk.bbox.as_ref(), actual_chunk_bbox.as_ref()),
         "chunk bbox does not contain layers"
     );
     ensure!(
-        coordinates::contains(&m.bbox, &chunk.bbox),
+        coordinates::contains(m.bbox.as_ref(), chunk.bbox.as_ref()),
         "chunk bbox exceeds dataset bbox"
     );
     Ok(result)

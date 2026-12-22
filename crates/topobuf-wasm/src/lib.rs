@@ -1,14 +1,18 @@
 //! Browser binding: owned TypedArrays, no Feature expansion or borrowed WASM pointers.
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 mod output;
+
 use js_sys::Uint8Array;
 use serde::{Deserialize, Serialize};
-use topobuf::{proto, transport, Limits};
+use topobuf::{Limits, MAX_FRAME_OVERHEAD, proto, transport};
 use wasm_bindgen::prelude::*;
 
 fn error(e: impl std::fmt::Display) -> JsValue {
     js_sys::Error::new(&e.to_string()).into()
 }
+
 fn js<T: Serialize + ?Sized>(v: &T) -> Result<JsValue, JsValue> {
     v.serialize(
         &serde_wasm_bindgen::Serializer::new()
@@ -33,6 +37,7 @@ struct BrowserLimits {
     max_layers: Option<usize>,
     max_properties: Option<usize>,
 }
+
 fn limits(value: JsValue) -> Result<Limits, JsValue> {
     let o: BrowserLimits = if value.is_undefined() || value.is_null() {
         BrowserLimits::default()
@@ -73,6 +78,7 @@ fn limits(value: JsValue) -> Result<Limits, JsValue> {
     set!(max_properties, o.max_properties, 4096);
     Ok(l)
 }
+
 fn bounded_bytes(input: &Uint8Array, max: usize) -> Result<Vec<u8>, JsValue> {
     if input.length() as usize > max {
         return Err(error("input byte budget exceeded"));
@@ -80,6 +86,11 @@ fn bounded_bytes(input: &Uint8Array, max: usize) -> Result<Vec<u8>, JsValue> {
     Ok(input.to_vec())
 }
 
+/// Parses the metadata payload length from a 16-byte `TOPB` header.
+///
+/// # Errors
+///
+/// Throws a JavaScript `Error` if options, header length, magic, version, or budget checks fail.
 #[wasm_bindgen]
 pub fn metadata_length(header: Uint8Array, options: JsValue) -> Result<u32, JsValue> {
     let l = limits(options)?;
@@ -88,6 +99,12 @@ pub fn metadata_length(header: Uint8Array, options: JsValue) -> Result<u32, JsVa
         .map(|n| n as u32)
         .map_err(error)
 }
+
+/// Validates a 24-byte `TEND` footer and returns its index offset and length.
+///
+/// # Errors
+///
+/// Throws a JavaScript `Error` if options, footer framing, or index bounds are invalid.
 #[wasm_bindgen]
 pub fn footer_info(tail: Uint8Array, file_size: u64, options: JsValue) -> Result<JsValue, JsValue> {
     let l = limits(options)?;
@@ -95,15 +112,22 @@ pub fn footer_info(tail: Uint8Array, file_size: u64, options: JsValue) -> Result
     js(&transport::footer(&bytes, file_size, &l).map_err(error)?)
 }
 
-/// Holds only the verified catalog. JS owns file/network I/O and chunk caching.
+/// Holds only the verified catalog. JavaScript owns file/network I/O and chunk caching.
 #[wasm_bindgen]
+#[derive(Debug)]
 pub struct WasmDecoder {
     metadata: proto::DatasetMetadata,
     index: proto::ChunkIndex,
     limits: Limits,
 }
+
 #[wasm_bindgen]
 impl WasmDecoder {
+    /// Verifies header, metadata, footer, and index slices and constructs a decoder handle.
+    ///
+    /// # Errors
+    ///
+    /// Throws a JavaScript `Error` if options, sizes, checksums, or metadata checks fail.
     #[wasm_bindgen(constructor)]
     pub fn new(
         prefix: Uint8Array,
@@ -124,12 +148,30 @@ impl WasmDecoder {
             limits,
         })
     }
+
+    /// Returns the verified dataset metadata as a plain JavaScript object.
+    ///
+    /// # Errors
+    ///
+    /// Throws a JavaScript `Error` if serialization to JS fails.
     pub fn metadata(&self) -> Result<JsValue, JsValue> {
         js(&self.metadata)
     }
+
+    /// Returns the verified chunk index entries as a JavaScript array.
+    ///
+    /// # Errors
+    ///
+    /// Throws a JavaScript `Error` if serialization to JS fails.
     pub fn index(&self) -> Result<JsValue, JsValue> {
         js(&self.index.entries)
     }
+
+    /// Verifies, decompresses, and returns owned column TypedArrays for one chunk frame.
+    ///
+    /// # Errors
+    ///
+    /// Throws a JavaScript `Error` if `position` is invalid, sizes mismatch, or decoding fails.
     pub fn decode_chunk(&self, position: u32, frame: Uint8Array) -> Result<JsValue, JsValue> {
         let entry = self
             .index
@@ -139,7 +181,12 @@ impl WasmDecoder {
         if u64::from(frame.length()) != entry.length {
             return Err(error("frame/index length mismatch"));
         }
-        let bytes = bounded_bytes(&frame, self.limits.max_proto_bytes * 2 + 1056)?;
+        let max_frame = self
+            .limits
+            .max_proto_bytes
+            .saturating_mul(2)
+            .saturating_add(MAX_FRAME_OVERHEAD as usize);
+        let bytes = bounded_bytes(&frame, max_frame)?;
         let chunk = transport::chunk(&bytes, entry, &self.metadata, &self.limits).map_err(error)?;
         output::chunk(&chunk, &self.metadata)
     }

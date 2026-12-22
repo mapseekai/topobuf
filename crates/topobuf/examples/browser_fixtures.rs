@@ -1,7 +1,9 @@
-use anyhow::Result;
 use serde_json::json;
-use std::{collections::BTreeMap, fs, io::BufWriter, path::PathBuf};
-use topobuf::{proto, *};
+use std::{collections::BTreeMap, error::Error, fs, io::BufWriter, path::PathBuf};
+use topobuf::{
+    Authority, Compression, Dataset, Dimensions, EncodeOptions, Feature, FeatureId, Geometry,
+    GeometryKind, IdKind, Layer, LayerDefinition, Partition, encode, proto, write_dataset,
+};
 fn feature(g: Geometry) -> Feature {
     Feature::new(g)
 }
@@ -12,7 +14,7 @@ fn layer(name: &str, geometries: Vec<Geometry>) -> Layer {
         features: geometries.into_iter().map(feature).collect(),
     }
 }
-fn main() -> Result<()> {
+fn main() -> Result<(), Box<dyn Error>> {
     let path = PathBuf::from(
         std::env::args()
             .nth(1)
@@ -23,7 +25,7 @@ fn main() -> Result<()> {
     let b = [f64::from_bits(a[0].to_bits() + 1), 31.5, -0.0];
     let joint = Dataset {
         name: "joint".into(),
-        dimensions: 3,
+        dimensions: Dimensions::Xyz,
         layers: vec![
             layer("forward", vec![Geometry::LineString(vec![a, b])]),
             layer("reverse", vec![Geometry::LineString(vec![b, a])]),
@@ -51,7 +53,7 @@ fn main() -> Result<()> {
     ];
     let mut ds = Dataset {
         name: "browser-fixtures".into(),
-        dimensions: 3,
+        dimensions: Dimensions::Xyz,
         srid: Some(4326),
         source_srid: Some(910001),
         authority: Some(Authority {
@@ -99,7 +101,7 @@ fn main() -> Result<()> {
             ),
             Layer {
                 name: "empty-layer".into(),
-                geometry_type: 1,
+                geometry_type: GeometryKind::Point,
                 features: vec![],
             },
         ],
@@ -127,7 +129,7 @@ fn main() -> Result<()> {
     ds.schemas.insert(
         "points".into(),
         LayerDefinition {
-            id_type: 1,
+            id_type: IdKind::Uint64,
             properties: [
                 ("bool", 1),
                 ("i32", 2),
@@ -165,7 +167,7 @@ fn main() -> Result<()> {
         ("shuffle-zstd", Compression::ShuffleZstd),
     ] {
         let o = EncodeOptions {
-            partition: topobuf::Partition::Sequential,
+            partition: Partition::Sequential,
             compression,
             chunk_features: 2,
             ..Default::default()
@@ -178,10 +180,10 @@ fn main() -> Result<()> {
     }
     let empty = Dataset {
         name: "empty-xyz".into(),
-        dimensions: 3,
+        dimensions: Dimensions::Xyz,
         layers: vec![Layer {
             name: "empty".into(),
-            geometry_type: 5,
+            geometry_type: GeometryKind::Polygon,
             features: vec![],
         }],
         ..Default::default()

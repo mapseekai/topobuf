@@ -1,18 +1,32 @@
-use crate::{model::*, Result};
-use anyhow::{bail, ensure, Context};
-use serde_json::{json, Map, Value};
+//! GeoJSON import/export and shared `TopoBufContext` v1 JSON metadata helpers.
+
+use crate::{
+    LayerDefinition, Result, SpatialReference,
+    error::{ResultExt, bail, ensure},
+    model::{
+        Coord, Dataset, Dimensions, Feature, FeatureId, Geometry, GeometryKind, Layer, Limits,
+    },
+};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn position(v: &Value, dimensions: &mut Option<u32>) -> Result<Coord> {
+/// Coordinate reference output policy for [`to_value`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrsOutput {
+    /// Strict RFC 7946 export; rejects datasets that are not `EPSG:4326`.
+    Rfc7946,
+    /// Emit GeoJSON-shaped coordinates in the dataset's native CRS without reprojection.
+    Native,
+}
+
+pub(crate) fn position(v: &Value, dimensions: &mut Option<Dimensions>) -> Result<Coord> {
     let a = v.as_array().context("position must be an array")?;
-    ensure!(
-        matches!(a.len(), 2 | 3),
-        "positions must be XY or XYZ; M/ZM is not inferred"
-    );
+    let dim = Dimensions::try_from(u32::try_from(a.len()).context("invalid position length")?)
+        .map_err(|source| source.wrap("positions must be XY or XYZ; M/ZM is not inferred"))?;
     if let Some(d) = dimensions {
-        ensure!(*d as usize == a.len(), "mixed coordinate dimensions");
+        ensure!(*d == dim, "mixed coordinate dimensions");
     }
-    *dimensions = Some(a.len() as u32);
+    *dimensions = Some(dim);
     let mut p = [0.0; 3];
     for (i, v) in a.iter().enumerate() {
         p[i] = v.as_f64().context("coordinate must be numeric")?;
@@ -20,9 +34,10 @@ pub(crate) fn position(v: &Value, dimensions: &mut Option<u32>) -> Result<Coord>
     }
     Ok(p)
 }
+
 fn positions(
     v: &Value,
-    d: &mut Option<u32>,
+    d: &mut Option<Dimensions>,
     count: &mut usize,
     limits: &Limits,
 ) -> Result<Vec<Coord>> {
@@ -36,9 +51,10 @@ fn positions(
     );
     a.iter().map(|p| position(p, d)).collect()
 }
+
 fn parts(
     v: &Value,
-    d: &mut Option<u32>,
+    d: &mut Option<Dimensions>,
     count: &mut usize,
     limits: &Limits,
 ) -> Result<Vec<Vec<Coord>>> {
@@ -51,7 +67,7 @@ fn parts(
 
 pub(crate) fn geometry(
     v: &Value,
-    d: &mut Option<u32>,
+    d: &mut Option<Dimensions>,
     count: &mut usize,
     limits: &Limits,
 ) -> Result<Option<Geometry>> {
@@ -65,19 +81,40 @@ pub(crate) fn geometry(
     let c = v.get("coordinates").unwrap_or(&Value::Null);
     Ok(Some(match kind {
         "Point" => {
-            if c.as_array().is_some_and(Vec::is_empty) { Geometry::Point(None) }
-            else { *count += 1; ensure!(*count <= limits.max_coordinates, "coordinate limit exceeded"); Geometry::Point(Some(position(c, d)?)) }
+            if c.as_array().is_some_and(Vec::is_empty) {
+                Geometry::Point(None)
+            } else {
+                *count += 1;
+                ensure!(
+                    *count <= limits.max_coordinates,
+                    "coordinate limit exceeded"
+                );
+                Geometry::Point(Some(position(c, d)?))
+            }
         }
         "MultiPoint" => Geometry::MultiPoint(positions(c, d, count, limits)?),
         "LineString" => Geometry::LineString(positions(c, d, count, limits)?),
         "MultiLineString" => Geometry::MultiLineString(parts(c, d, count, limits)?),
         "Polygon" => Geometry::Polygon(parts(c, d, count, limits)?),
-        "MultiPolygon" => Geometry::MultiPolygon(c.as_array().context("coordinates must be an array")?.iter().map(|p| parts(p, d, count, limits)).collect::<Result<_>>()?),
-        "GeometryCollection" => bail!("GeoJSON GeometryCollection must be split explicitly; feature identity is not discarded"),
+        "MultiPolygon" => Geometry::MultiPolygon(
+            c.as_array()
+                .context("coordinates must be an array")?
+                .iter()
+                .map(|p| parts(p, d, count, limits))
+                .collect::<Result<_>>()?,
+        ),
+        "GeometryCollection" => bail!(
+            "GeoJSON GeometryCollection must be split explicitly; feature identity is not discarded"
+        ),
         _ => bail!("unsupported GeoJSON geometry type {kind}"),
     }))
 }
 
+/// Parses a GeoJSON byte slice into a validated [`Dataset`].
+///
+/// # Errors
+///
+/// Returns an error if input exceeds `limits`, is invalid JSON/GeoJSON, or violates CRS rules.
 pub fn from_slice(
     bytes: &[u8],
     layer_name: &str,
@@ -91,6 +128,12 @@ pub fn from_slice(
     from_value(&serde_json::from_slice(bytes)?, layer_name, srid, limits)
 }
 
+/// Converts a parsed GeoJSON [`Value`] into a validated [`Dataset`].
+///
+/// # Errors
+///
+/// Returns an error if the JSON contains unsupported geometry types, conflicting CRS metadata,
+/// mixed dimensions, or exceeds `limits`.
 pub fn from_value(
     root: &Value,
     layer_name: &str,
@@ -104,7 +147,7 @@ pub fn from_value(
     let embedded = root
         .get("topobuf:srid")
         .filter(|v| !v.is_null())
-        .map(|v| Ok::<u32, anyhow::Error>(v.as_u64().context("invalid topobuf:srid")?.try_into()?))
+        .map(|v| Ok::<u32, crate::Error>(v.as_u64().context("invalid topobuf:srid")?.try_into()?))
         .transpose()?;
     if let (Some(a), Some(b)) = (srid, embedded) {
         ensure!(a == b, "SRID hint conflicts with embedded SRID");
@@ -126,11 +169,11 @@ pub fn from_value(
     );
     let mut dimensions = root
         .get("topobuf:dimensions")
-        .map(|v| Ok::<u32, anyhow::Error>(v.as_u64().context("invalid dimensions")?.try_into()?))
+        .map(|v| {
+            let raw: u32 = v.as_u64().context("invalid dimensions")?.try_into()?;
+            Dimensions::try_from(raw)
+        })
         .transpose()?;
-    if let Some(d) = dimensions {
-        ensure!(matches!(d, 2 | 3), "dimensions must be 2 or 3");
-    }
     let mut count = 0;
     let mut records = Vec::new();
     let root_type = root
@@ -148,7 +191,7 @@ pub fn from_value(
         _ => {
             let g = geometry(root, &mut dimensions, &mut count, limits)?
                 .context("root geometry cannot be null")?;
-            records.push((layer_name.to_string(), g.kind(), Feature::new(g)));
+            records.push((layer_name.to_string(), Some(g.kind()), Feature::new(g)));
             vec![]
         }
     };
@@ -175,12 +218,11 @@ pub fn from_value(
             .unwrap_or(layer_name)
             .to_owned();
         let kind = match &g {
-            Some(g) => g.kind(),
-            None => feature
-                .get("topobuf:geometryType")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .try_into()?,
+            Some(g) => Some(g.kind()),
+            None => match feature.get("topobuf:geometryType").and_then(Value::as_i64) {
+                None | Some(0) => None,
+                Some(raw) => Some(GeometryKind::try_from(i32::try_from(raw)?)?),
+            },
         };
         let properties = match feature.get("properties") {
             None | Some(Value::Null) => BTreeMap::new(),
@@ -198,7 +240,12 @@ pub fn from_value(
             },
         ));
     }
-    let mut ds = dataset_from_records(records, dimensions.unwrap_or(2), effective_srid, limits)?;
+    let mut ds = dataset_from_records(
+        records,
+        dimensions.unwrap_or(Dimensions::Xy),
+        effective_srid,
+        limits,
+    )?;
     ds.wkt = wkt.to_owned();
     ds.name = root
         .get("topobuf:name")
@@ -212,20 +259,19 @@ pub fn from_value(
 }
 
 pub(crate) fn dataset_from_records(
-    mut records: Vec<(String, i32, Feature)>,
-    dimensions: u32,
+    mut records: Vec<(String, Option<GeometryKind>, Feature)>,
+    dimensions: Dimensions,
     srid: Option<u32>,
     limits: &Limits,
 ) -> Result<Dataset> {
-    let mut kinds: BTreeMap<String, BTreeSet<i32>> = BTreeMap::new();
+    let mut kinds: BTreeMap<String, BTreeSet<GeometryKind>> = BTreeMap::new();
     for (name, kind, _) in &records {
-        if *kind != 0 {
-            kind_name(*kind)?;
+        if let Some(kind) = kind {
             kinds.entry(name.clone()).or_default().insert(*kind);
         }
     }
     for (name, kind, _) in &mut records {
-        if *kind == 0 {
+        if kind.is_none() {
             let candidates = kinds
                 .get(name)
                 .context("NULL geometry requires an explicit geometry type")?;
@@ -233,9 +279,11 @@ pub(crate) fn dataset_from_records(
                 candidates.len() == 1,
                 "NULL geometry has ambiguous layer type; supply topobuf:geometryType"
             );
-            *kind = *candidates.first().context("missing geometry type")?;
+            *kind = candidates.first().copied();
         }
-        kinds.entry(name.clone()).or_default().insert(*kind);
+        if let Some(k) = kind {
+            kinds.entry(name.clone()).or_default().insert(*k);
+        }
     }
     let mut ds = Dataset {
         dimensions,
@@ -244,8 +292,9 @@ pub(crate) fn dataset_from_records(
     };
     let mut indexes = BTreeMap::new();
     for (base, kind, feature) in records {
+        let kind = kind.context("missing geometry type")?;
         let name = if kinds[&base].len() > 1 {
-            format!("{base}/{}", kind_name(kind)?)
+            format!("{base}/{}", kind.as_str())
         } else {
             base.clone()
         };
@@ -272,10 +321,13 @@ pub(crate) fn dataset_from_records(
     Ok(ds)
 }
 
-pub(crate) fn coord_value(p: &Coord, dimensions: u32) -> Value {
-    json!(&p[..dimensions as usize])
+pub(crate) fn coord_value(p: &Coord, dimensions: Dimensions) -> Value {
+    json!(&p[..dimensions.as_usize()])
 }
-pub fn geometry_value(g: &Geometry, dimensions: u32) -> Value {
+
+/// Converts a single [`Geometry`] into its GeoJSON JSON object representation.
+#[must_use]
+pub fn geometry_value(g: &Geometry, dimensions: Dimensions) -> Value {
     let line = |p: &[Coord]| Value::Array(p.iter().map(|p| coord_value(p, dimensions)).collect());
     let coordinates = match g {
         Geometry::Point(p) => p
@@ -292,12 +344,19 @@ pub fn geometry_value(g: &Geometry, dimensions: u32) -> Value {
                 .collect(),
         ),
     };
-    json!({"type": kind_name(g.kind()).expect("known enum"), "coordinates": coordinates})
+    json!({"type": g.kind().as_str(), "coordinates": coordinates})
 }
 
-/// `allow_native_crs` emits GeoJSON-shaped coordinates, not reprojected RFC 7946.
-pub fn to_value(ds: &Dataset, allow_native_crs: bool) -> Result<Value> {
-    if !allow_native_crs {
+/// Converts a [`Dataset`] into a GeoJSON `FeatureCollection` with `TopoBufContext` fields.
+///
+/// Pass [`CrsOutput::Native`] to emit GeoJSON-shaped coordinates without reprojection.
+///
+/// # Errors
+///
+/// Returns an error if `crs_output` is [`CrsOutput::Rfc7946`] on a non-`EPSG:4326` dataset
+/// or if serialization fails.
+pub fn to_value(ds: &Dataset, crs_output: CrsOutput) -> Result<Value> {
+    if crs_output == CrsOutput::Rfc7946 {
         ensure!(
             ds.srid == Some(4326) && ds.wkt.is_empty(),
             "RFC 7946 export requires EPSG:4326; reproject explicitly or use --allow-native-json"
@@ -322,7 +381,10 @@ pub fn to_value(ds: &Dataset, allow_native_crs: bool) -> Result<Value> {
             );
             obj.insert("topobuf:layer".into(), json!(layer.name));
             if feature.geometry.is_none() {
-                obj.insert("topobuf:geometryType".into(), json!(layer.geometry_type));
+                obj.insert(
+                    "topobuf:geometryType".into(),
+                    json!(layer.geometry_type.as_i32()),
+                );
             }
             if let Some(id) = &feature.id {
                 obj.insert("id".into(), serde_json::to_value(id)?);
@@ -333,12 +395,13 @@ pub fn to_value(ds: &Dataset, allow_native_crs: bool) -> Result<Value> {
     let mut value = json!({"type": "FeatureCollection", "features": features});
     value["topobuf:dimensions"] = json!(ds.dimensions);
     value["topobuf:name"] = json!(ds.name);
-    value["topobuf:layers"] = json!(ds
-        .layers
-        .iter()
-        .map(|l| json!({"name":l.name,"geometry_type":l.geometry_type}))
-        .collect::<Vec<_>>());
-    if allow_native_crs {
+    value["topobuf:layers"] = json!(
+        ds.layers
+            .iter()
+            .map(|l| json!({"name": l.name, "geometry_type": l.geometry_type}))
+            .collect::<Vec<_>>()
+    );
+    if crs_output == CrsOutput::Native {
         value["topobuf:srid"] = json!(ds.srid);
         if !ds.wkt.is_empty() {
             value["topobuf:wkt"] = json!(ds.wkt);
@@ -355,17 +418,19 @@ pub(crate) fn write_context(root: &mut Value, ds: &Dataset) -> Result<()> {
     root["topobuf:metadata"] = serde_json::to_value(&ds.metadata)?;
     let schemas = crate::columns::schemas(ds, &Limits::default())?
         .iter()
-        .map(|s| (s.name.clone(), crate::LayerDefinition::from(s)))
-        .collect::<BTreeMap<_, _>>();
+        .map(|s| Ok((s.name.clone(), LayerDefinition::try_from(s)?)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
     root["topobuf:schemas"] = serde_json::to_value(schemas)?;
     root["topobuf:reference"] = serde_json::to_value(ds.reference())?;
-    root["topobuf:layers"] = json!(ds
-        .layers
-        .iter()
-        .map(|l| json!({"name":l.name,"geometry_type":l.geometry_type}))
-        .collect::<Vec<_>>());
+    root["topobuf:layers"] = json!(
+        ds.layers
+            .iter()
+            .map(|l| json!({"name": l.name, "geometry_type": l.geometry_type}))
+            .collect::<Vec<_>>()
+    );
     Ok(())
 }
+
 pub(crate) fn read_context(root: &Value, ds: &mut Dataset, limits: &Limits) -> Result<()> {
     if let Some(v) = root.get("topobuf:name") {
         ds.name = v.as_str().context("invalid dataset name")?.to_owned();
@@ -377,15 +442,15 @@ pub(crate) fn read_context(root: &Value, ds: &mut Dataset, limits: &Limits) -> R
         ds.schemas = serde_json::from_value(v.clone()).context("invalid layer definitions")?;
     }
     if let Some(v) = root.get("topobuf:reference") {
-        let reference: crate::SpatialReference = serde_json::from_value(v.clone())?;
+        let reference: SpatialReference = serde_json::from_value(v.clone())?;
         if let Some(epsg) = ds.srid {
             ensure!(
-                reference.epsg == Some(epsg),
+                reference.epsg() == Some(epsg),
                 "CRS context conflicts with EPSG"
             );
         }
         if !ds.wkt.is_empty() {
-            ensure!(reference.wkt == ds.wkt, "CRS context conflicts with WKT");
+            ensure!(reference.wkt() == ds.wkt, "CRS context conflicts with WKT");
         }
         ds.set_reference(reference)?;
     }
@@ -406,12 +471,12 @@ pub(crate) fn read_context(root: &Value, ds: &mut Dataset, limits: &Limits) -> R
                 .and_then(Value::as_str)
                 .context("layer name required")?
                 .to_owned();
-            let kind: i32 = schema
+            let raw_kind: i32 = schema
                 .get("geometry_type")
                 .and_then(Value::as_i64)
                 .context("geometry_type required")?
                 .try_into()?;
-            kind_name(kind)?;
+            let kind = GeometryKind::try_from(raw_kind)?;
             ensure!(names.insert(name.clone()), "duplicate layer name");
             let layer = remaining.remove(&name).unwrap_or(Layer {
                 name,

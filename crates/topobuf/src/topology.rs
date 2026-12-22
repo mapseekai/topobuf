@@ -1,15 +1,25 @@
 //! Vertex-aligned topology construction. No hidden noding, snapping, or repair.
-use crate::{model::*, proto, Result};
-use anyhow::{ensure, Context};
-use std::collections::{hash_map::RandomState, HashMap, HashSet};
-use std::hash::BuildHasher;
 
-#[derive(Default)]
+use crate::{
+    Result,
+    error::{ResultExt, ensure},
+    model::{BitCoord, Dimensions, Geometry, Limits},
+    proto,
+};
+use std::{
+    collections::{HashMap, HashSet, hash_map::RandomState},
+    hash::BuildHasher,
+};
+
+const MAX_ARC_ID: usize = 0x7FFF_FFFF;
+
+#[derive(Debug, Default)]
 struct Neighbors {
     first: Option<BitCoord>,
     second: Option<BitCoord>,
     branched: bool,
 }
+
 impl Neighbors {
     fn add(&mut self, p: BitCoord) {
         if self.first == Some(p) || self.second == Some(p) {
@@ -25,7 +35,8 @@ impl Neighbors {
     }
 }
 
-pub struct ArcBuilder {
+#[derive(Debug)]
+pub(crate) struct ArcBuilder {
     junctions: HashSet<BitCoord>,
     arcs: Vec<Vec<BitCoord>>,
     hashes: HashMap<u64, Vec<u32>>,
@@ -33,10 +44,11 @@ pub struct ArcBuilder {
     max_arcs: usize,
     max_coordinates: usize,
     coordinates: usize,
+    scratch: Vec<BitCoord>,
 }
 
 impl ArcBuilder {
-    pub fn new<'a>(
+    pub(crate) fn new<'a>(
         geometries: impl IntoIterator<Item = &'a Geometry<BitCoord>>,
         limits: &Limits,
     ) -> Result<Self> {
@@ -82,10 +94,11 @@ impl ArcBuilder {
             max_arcs: limits.max_arcs,
             max_coordinates: limits.max_coordinates,
             coordinates: 0,
+            scratch: Vec::new(),
         })
     }
 
-    pub fn references(&mut self, path: &[BitCoord]) -> Result<Vec<u32>> {
+    pub(crate) fn references(&mut self, path: &[BitCoord]) -> Result<Vec<u32>> {
         if path.is_empty() {
             return Ok(vec![]);
         }
@@ -103,21 +116,23 @@ impl ArcBuilder {
 
     fn intern(&mut self, path: &[BitCoord]) -> Result<u32> {
         let reversed = path.iter().cmp(path.iter().rev()).is_gt();
-        let canonical: Vec<_> = if reversed {
-            path.iter().rev().copied().collect()
+        let canonical: &[BitCoord] = if reversed {
+            self.scratch.clear();
+            self.scratch.extend(path.iter().rev().copied());
+            &self.scratch
         } else {
-            path.to_vec()
+            path
         };
-        let hash = self.hash_state.hash_one(&canonical);
+        let hash = self.hash_state.hash_one(canonical);
         if let Some(candidates) = self.hashes.get(&hash) {
-            for id in candidates {
-                if self.arcs[*id as usize] == canonical {
-                    return Ok((*id << 1) | u32::from(reversed));
+            for &id in candidates {
+                if self.arcs[id as usize].as_slice() == canonical {
+                    return Ok((id << 1) | u32::from(reversed));
                 }
             }
         }
         crate::budget::require(
-            self.arcs.len() < self.max_arcs && self.arcs.len() <= 0x7FFF_FFFF,
+            self.arcs.len() < self.max_arcs && self.arcs.len() <= MAX_ARC_ID,
             "arc limit exceeded",
         )?;
         self.coordinates = self
@@ -129,31 +144,30 @@ impl ArcBuilder {
             "arc coordinate limit exceeded",
         )?;
         let id = self.arcs.len() as u32;
-        self.arcs.push(canonical);
+        self.arcs.push(canonical.to_vec());
         self.hashes.entry(hash).or_default().push(id);
         Ok((id << 1) | u32::from(reversed))
     }
 
-    pub fn finish(self, dimensions: u32) -> Result<proto::ArcTable> {
-        let mut table = proto::ArcTable {
-            offsets: vec![0],
-            coordinates: vec![],
-        };
-        ensure!(matches!(dimensions, 2 | 3), "dimensions must be 2 or 3");
+    pub(crate) fn finish(self, dimensions: Dimensions) -> Result<proto::ArcTable> {
+        let dims = dimensions.as_usize();
+        let mut offsets = Vec::with_capacity(self.arcs.len() + 1);
+        offsets.push(0);
+        let mut coordinates = Vec::with_capacity(self.coordinates.saturating_mul(dims));
         for arc in self.arcs {
             for p in arc {
-                table
-                    .coordinates
-                    .extend_from_slice(&p[..dimensions as usize]);
+                coordinates.extend_from_slice(&p[..dims]);
             }
-            table.offsets.push(
-                table
-                    .coordinates
+            offsets.push(
+                coordinates
                     .len()
                     .try_into()
                     .context("coordinate buffer exceeds uint32")?,
             );
         }
-        Ok(table)
+        Ok(proto::ArcTable {
+            offsets,
+            coordinates,
+        })
     }
 }

@@ -1,8 +1,15 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test helpers panic on unexpected errors"
+)]
 use serde_json::json;
 use std::io::Cursor;
 use topobuf::{
+    Compression, Dataset, Dimensions, EncodeOptions, GeometryKind, Layer, Limits, Reader,
     codec::{self, ChunkInput},
-    proto, *,
+    decode, encode,
+    geojson::{self, CrsOutput},
+    proto, wkb,
 };
 fn fixture() -> (Dataset, EncodeOptions) {
     let ds = geojson::from_value(
@@ -163,16 +170,6 @@ fn unknown_codec_rejected() {
     assert!(decode(&b, &o.limits).is_err());
 }
 #[test]
-fn unknown_protobuf_fields_can_be_skipped() {
-    use prost::Message;
-    let (m, c) = raw();
-    let mut b = c.encode_to_vec();
-    b.extend([0xa0, 0x06, 0x01]);
-    topobuf::wire::preflight(&b, topobuf::wire::MessageKind::Chunk, &Limits::default()).unwrap();
-    let c = proto::Chunk::decode(b.as_slice()).unwrap();
-    assert!(codec::decode_chunk(&c, &m, &Limits::default()).is_ok());
-}
-#[test]
 fn arbitrary_small_inputs_do_not_panic() {
     let mut x = 27u64;
     for n in 0..512 {
@@ -189,16 +186,16 @@ fn arbitrary_small_inputs_do_not_panic() {
 fn native_json_roundtrip_preserves_unknown_crs_xyz_empty_layer() {
     let mut ds = Dataset {
         name: "unknown".into(),
-        dimensions: 3,
+        dimensions: Dimensions::Xyz,
         layers: vec![Layer {
             name: "empty".into(),
-            geometry_type: 5,
+            geometry_type: GeometryKind::Polygon,
             features: vec![],
         }],
         ..Default::default()
     };
     ds.resolve_schemas(&Limits::default()).unwrap();
-    let v = geojson::to_value(&ds, true).unwrap();
+    let v = geojson::to_value(&ds, CrsOutput::Native).unwrap();
     let back = geojson::from_value(&v, "ignored", None, &Limits::default()).unwrap();
     assert_eq!(back, ds);
 }
@@ -207,7 +204,7 @@ fn native_json_crs_conflict() {
     let (ds, _) = fixture();
     let mut ds = ds;
     ds.srid = Some(3857);
-    let v = geojson::to_value(&ds, true).unwrap();
+    let v = geojson::to_value(&ds, CrsOutput::Native).unwrap();
     assert_eq!(
         geojson::from_value(&v, "ignored", None, &Limits::default()).unwrap(),
         ds

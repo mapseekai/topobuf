@@ -1,18 +1,22 @@
 //! TopoJSON interchange. Its transform/deltas apply to X/Y only; Z stays absolute.
 use crate::{
+    EncodeOptions, Result,
     codec::{self, ChunkInput},
-    columns, coordinates, geojson,
-    model::*,
-    proto, EncodeOptions, Result,
+    columns, coordinates,
+    error::{ResultExt, bail, ensure},
+    geojson,
+    model::{
+        Coord, Dataset, Dimensions, Feature, FeatureId, Geometry, GeometryKind, Layer, Limits,
+    },
+    proto,
 };
-use anyhow::{bail, ensure, Context};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 struct Importer<'a> {
     arcs: Vec<Vec<Coord>>,
     transform: Option<([f64; 2], [f64; 2])>,
-    dimensions: Option<u32>,
+    dimensions: Option<Dimensions>,
     expanded: usize,
     limits: &'a Limits,
 }
@@ -131,6 +135,11 @@ impl Importer<'_> {
     }
 }
 
+/// Parses a TopoJSON `Topology` byte slice into a validated [`Dataset`].
+///
+/// # Errors
+///
+/// Returns an error if input exceeds `limits`, is invalid TopoJSON, or violates CRS/arc rules.
 pub fn from_slice(bytes: &[u8], srid_hint: Option<u32>, limits: &Limits) -> Result<Dataset> {
     ensure!(
         bytes.len() <= limits.max_input_bytes,
@@ -247,12 +256,11 @@ pub fn from_slice(bytes: &[u8], srid_hint: Option<u32>, limits: &Limits) -> Resu
                 vec![obj]
             };
         if members.is_empty() {
-            empty_layers.push((
-                name.clone(),
-                obj.get("topobuf:geometryType")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(1) as i32,
-            ));
+            let kind = match obj.get("topobuf:geometryType").and_then(Value::as_i64) {
+                None => GeometryKind::Point,
+                Some(raw) => GeometryKind::try_from(i32::try_from(raw)?)?,
+            };
+            empty_layers.push((name.clone(), kind));
         }
         for obj in members {
             ensure!(
@@ -260,11 +268,13 @@ pub fn from_slice(bytes: &[u8], srid_hint: Option<u32>, limits: &Limits) -> Resu
                 "TopoJSON feature limit exceeded"
             );
             let geometry = importer.geometry(obj)?;
-            let kind = geometry.as_ref().map(Geometry::kind).unwrap_or_else(|| {
-                obj.get("topobuf:geometryType")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0) as i32
-            });
+            let kind = match &geometry {
+                Some(g) => Some(g.kind()),
+                None => match obj.get("topobuf:geometryType").and_then(Value::as_i64) {
+                    None | Some(0) => None,
+                    Some(raw) => Some(GeometryKind::try_from(i32::try_from(raw)?)?),
+                },
+            };
             let properties = match obj.get("properties") {
                 None | Some(Value::Null) => BTreeMap::new(),
                 Some(Value::Object(p)) => p.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -285,14 +295,14 @@ pub fn from_slice(bytes: &[u8], srid_hint: Option<u32>, limits: &Limits) -> Resu
     let embedded = root
         .get("topobuf:srid")
         .filter(|v| !v.is_null())
-        .map(|v| Ok::<u32, anyhow::Error>(v.as_u64().context("invalid embedded SRID")?.try_into()?))
+        .map(|v| Ok::<u32, crate::Error>(v.as_u64().context("invalid embedded SRID")?.try_into()?))
         .transpose()?;
     if let (Some(a), Some(b)) = (srid_hint, embedded) {
         ensure!(a == b, "SRID hint conflicts with TopoJSON metadata");
     }
     let mut ds = geojson::dataset_from_records(
         records,
-        importer.dimensions.unwrap_or(2),
+        importer.dimensions.unwrap_or(Dimensions::Xy),
         srid_hint.or(embedded),
         limits,
     )?;
@@ -318,29 +328,34 @@ fn range(offsets: &[u32], i: usize) -> std::ops::Range<usize> {
     offsets[i] as usize..offsets[i + 1] as usize
 }
 fn arc_refs(refs: &[u32]) -> Value {
-    json!(refs
-        .iter()
-        .map(|r| {
-            let id = i64::from(*r >> 1);
-            if *r & 1 == 0 {
-                id
-            } else {
-                -1 - id
-            }
-        })
-        .collect::<Vec<_>>())
+    json!(
+        refs.iter()
+            .map(|r| {
+                let id = i64::from(*r >> 1);
+                if *r & 1 == 0 { id } else { -1 - id }
+            })
+            .collect::<Vec<_>>()
+    )
 }
 fn point(coords: &[u64], i: usize, m: &proto::DatasetMetadata) -> Value {
     let d = m.dimensions as usize;
-    json!(coords[i * d..(i + 1) * d]
-        .iter()
-        .copied()
-        .map(f64::from_bits)
-        .collect::<Vec<_>>())
+    json!(
+        coords[i * d..(i + 1) * d]
+            .iter()
+            .copied()
+            .map(f64::from_bits)
+            .collect::<Vec<_>>()
+    )
 }
 
+/// Converts a [`Dataset`] into a TopoJSON `Topology` value with shared arcs.
+///
+/// # Errors
+///
+/// Returns an error if validation, chunk encoding, or JSON serialization fails.
 pub fn to_value(ds: &Dataset, options: &EncodeOptions) -> Result<Value> {
     let metadata = codec::metadata(ds, options)?;
+    let dimensions = Dimensions::try_from(metadata.dimensions)?;
     let inputs: Vec<_> = ds
         .layers
         .iter()
@@ -352,19 +367,24 @@ pub fn to_value(ds: &Dataset, options: &EncodeOptions) -> Result<Value> {
         })
         .collect();
     let chunk = codec::encode_chunk(0, &inputs, &metadata, &options.limits)?;
-    let table = chunk.arcs.as_ref().unwrap();
-    let strings = chunk.strings.as_ref().unwrap();
+    let table = chunk.arcs.as_ref().context("missing encoded arc table")?;
+    let strings = chunk
+        .strings
+        .as_ref()
+        .context("missing encoded string table")?;
     let mut arcs = Vec::new();
     for id in 0..table.offsets.len() - 1 {
-        let coords = coordinates::decoded_arc(table, id, metadata.dimensions)?;
+        let coords = coordinates::decoded_arc(table, id, dimensions)?;
         let arc = coords
             .iter()
             .map(|p| {
-                json!(p[..metadata.dimensions as usize]
-                    .iter()
-                    .copied()
-                    .map(f64::from_bits)
-                    .collect::<Vec<_>>())
+                json!(
+                    p[..dimensions.as_usize()]
+                        .iter()
+                        .copied()
+                        .map(f64::from_bits)
+                        .collect::<Vec<_>>()
+                )
             })
             .collect();
         arcs.push(Value::Array(arc));
@@ -373,7 +393,8 @@ pub fn to_value(ds: &Dataset, options: &EncodeOptions) -> Result<Value> {
     for layer in &chunk.layers {
         let schema = &metadata.layers[layer.layer_id as usize];
         let n = layer.feature_count as usize;
-        let ids = columns::decode_ids(layer.ids.as_ref().unwrap(), schema.id_type, n, strings)?;
+        let ids_col = layer.ids.as_ref().context("missing encoded ID column")?;
+        let ids = columns::decode_ids(ids_col, schema.id_type, n, strings)?;
         let properties = columns::decode_properties(&layer.properties, schema, strings, n)?;
         let mut geometries = Vec::new();
         for i in 0..n {
@@ -382,9 +403,14 @@ pub fn to_value(ds: &Dataset, options: &EncodeOptions) -> Result<Value> {
                 obj.insert("type".into(), Value::Null);
                 obj.insert("topobuf:geometryType".into(), json!(layer.geometry_type));
             } else {
-                obj.insert("type".into(), json!(kind_name(layer.geometry_type)?));
+                let kind = GeometryKind::try_from(layer.geometry_type)?;
+                obj.insert("type".into(), json!(kind.as_str()));
                 use proto::layer::Geometry as G;
-                let (key, value) = match layer.geometry.as_ref().unwrap() {
+                let layer_geom = layer
+                    .geometry
+                    .as_ref()
+                    .context("missing encoded layer geometry")?;
+                let (key, value) = match layer_geom {
                     G::Points(g) => (
                         "coordinates",
                         if g.geometry_offsets[i] == g.geometry_offsets[i + 1] {

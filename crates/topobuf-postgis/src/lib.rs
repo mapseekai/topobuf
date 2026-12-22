@@ -1,34 +1,66 @@
 //! Read-only, snapshot-consistent PostGIS export through an EWKB cursor.
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 mod catalog;
-use anyhow::{bail, ensure, Context, Result};
-use postgres::{config::SslMode, types::Type, Client, Config, IsolationLevel};
+mod error;
+
+#[doc(inline)]
+pub use error::{Error, Result};
+use error::{ResultExt, bail, ensure};
+use postgres::{Client, Config, IsolationLevel, config::SslMode, types::Type};
 use serde_json::Value;
 use std::{collections::BTreeMap, io::Write};
-use topobuf::{spool::Spool, EncodeOptions, FeatureId};
+use topobuf::{
+    Dataset, Dimensions, EncodeOptions, FeatureId, GeometryKind, Layer,
+    spool::{Spool, SpoolOptions},
+};
 
+/// Input source for a PostGIS export job.
+#[non_exhaustive]
+#[derive(Debug, Clone)]
 pub enum Source {
+    /// Export a table or view inspected via PostgreSQL catalogs and `postgis_typmod_*`.
     Table {
+        /// Schema containing the table or view.
         schema: String,
+        /// Table or view name.
         table: String,
+        /// Geometry column name.
         geometry: String,
+        /// Optional feature ID column name.
         id: Option<String>,
     },
-    /// Must return `wkb bytea`; optional `id json/jsonb` and `properties json/jsonb`.
+    /// Custom SQL query returning `wkb bytea` and optional `id` / `properties` JSON columns.
     Query(String),
 }
+
+/// Configuration controlling a PostGIS export transaction and spool.
+#[derive(Debug, Clone)]
 pub struct ExportOptions {
+    /// Table or query source to export.
     pub source: Source,
+    /// Base layer name used for exported features.
     pub layer: String,
+    /// Explicit source SRID override when metadata lacks one.
     pub srid: Option<u32>,
-    pub dimensions: Option<u32>,
-    pub null_geometry_type: Option<i32>,
+    /// Explicit coordinate dimensionality override.
+    pub dimensions: Option<Dimensions>,
+    /// Explicit geometry kind used when all or some rows contain `NULL` geometries.
+    pub null_geometry_type: Option<GeometryKind>,
+    /// Number of rows fetched per PostgreSQL cursor batch (`1..=100_000`).
     pub batch_size: usize,
+    /// Disable TLS requirement when `true` (use only for trusted local connections).
     pub allow_plaintext: bool,
+    /// `statement_timeout` applied to the read-only export transaction in milliseconds.
     pub statement_timeout_ms: u64,
+    /// Maximum disk usage permitted for the temporary staging spool.
     pub max_spool_bytes: u64,
 }
+
 impl ExportOptions {
+    /// Builds default export options for a custom SQL query.
+    #[must_use]
     pub fn query(sql: String) -> Self {
         Self {
             source: Source::Query(sql),
@@ -42,6 +74,75 @@ impl ExportOptions {
             max_spool_bytes: 16 * 1024 * 1024 * 1024,
         }
     }
+
+    /// Builds default export options for a PostGIS table or view.
+    #[must_use]
+    pub fn table(schema: String, table: String, geometry: String, id: Option<String>) -> Self {
+        let mut options = Self::query(String::new());
+        options.source = Source::Table {
+            schema,
+            table,
+            geometry,
+            id,
+        };
+        options
+    }
+
+    /// Sets the target base layer name.
+    #[must_use]
+    pub fn with_layer(mut self, layer: String) -> Self {
+        self.layer = layer;
+        self
+    }
+
+    /// Sets the optional source SRID override.
+    #[must_use]
+    pub const fn with_srid(mut self, srid: Option<u32>) -> Self {
+        self.srid = srid;
+        self
+    }
+
+    /// Sets the optional coordinate dimensionality override.
+    #[must_use]
+    pub const fn with_dimensions(mut self, dimensions: Option<Dimensions>) -> Self {
+        self.dimensions = dimensions;
+        self
+    }
+
+    /// Sets the optional geometry kind used for `NULL` geometries.
+    #[must_use]
+    pub const fn with_null_geometry_type(mut self, kind: Option<GeometryKind>) -> Self {
+        self.null_geometry_type = kind;
+        self
+    }
+
+    /// Sets the cursor fetch batch size.
+    #[must_use]
+    pub const fn with_batch_size(mut self, batch_size: usize) -> Self {
+        self.batch_size = batch_size;
+        self
+    }
+
+    /// Enables or disables plaintext PostgreSQL connections.
+    #[must_use]
+    pub const fn with_allow_plaintext(mut self, allow_plaintext: bool) -> Self {
+        self.allow_plaintext = allow_plaintext;
+        self
+    }
+
+    /// Sets the per-transaction `statement_timeout` in milliseconds.
+    #[must_use]
+    pub const fn with_statement_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.statement_timeout_ms = timeout_ms;
+        self
+    }
+
+    /// Sets the maximum temporary spool size in bytes.
+    #[must_use]
+    pub const fn with_max_spool_bytes(mut self, max_spool_bytes: u64) -> Self {
+        self.max_spool_bytes = max_spool_bytes;
+        self
+    }
 }
 
 fn identifier(s: &str) -> Result<String> {
@@ -52,6 +153,11 @@ fn identifier(s: &str) -> Result<String> {
     Ok(format!("\"{}\"", s.replace('"', "\"\"")))
 }
 
+/// Connects to PostgreSQL using `database_url` and exports rows into `output`.
+///
+/// # Errors
+///
+/// Returns an error if DSN parsing, TLS setup, connection, query validation, or encoding fails.
 pub fn export<W: Write>(
     database_url: &str,
     settings: &ExportOptions,
@@ -73,7 +179,13 @@ pub fn export<W: Write>(
     export_from_client(&mut client, settings, output, encoding)
 }
 
-/// The supplied client determines TLS policy. The transaction remains READ ONLY.
+/// Exports rows using an existing client inside a `READ ONLY`, `REPEATABLE READ` transaction.
+///
+/// The supplied client determines TLS policy.
+///
+/// # Errors
+///
+/// Returns an error if options, table metadata, query columns, row values, or encoding fail.
 pub fn export_from_client<W: Write>(
     client: &mut Client,
     settings: &ExportOptions,
@@ -84,15 +196,17 @@ pub fn export_from_client<W: Write>(
         (1..=100_000).contains(&settings.batch_size),
         "batch-size must be 1..=100000"
     );
-    let mut temporary = tempfile::tempfile()?;
+    let temporary = tempfile::tempfile()?;
     let mut spool = Spool::new(
-        &mut temporary,
-        settings.layer.clone(),
-        settings.dimensions,
-        settings.srid,
-        encoding.limits.clone(),
+        temporary,
+        SpoolOptions {
+            name: settings.layer.clone(),
+            dimensions: settings.dimensions,
+            srid: settings.srid,
+            limits: encoding.limits.clone(),
+            max_bytes: settings.max_spool_bytes,
+        },
     )?;
-    spool.set_max_bytes(settings.max_spool_bytes);
     let mut tx = client
         .build_transaction()
         .read_only(true)
@@ -114,7 +228,7 @@ pub fn export_from_client<W: Write>(
             geometry,
             id,
         } => {
-            let info = catalog::describe(&mut tx, schema, table, geometry, id)?;
+            let info = catalog::describe(&mut tx, schema, table, geometry, id.as_deref())?;
             if let (Some(a), Some(b)) = (null_kind, info.kind) {
                 ensure!(a == b, "geometry-type hint conflicts with table definition");
             }
@@ -123,13 +237,16 @@ pub fn export_from_client<W: Write>(
                 spool.set_reference(catalog::reference(&mut tx, srid)?)?;
             }
             if let Some(kind) = null_kind {
-                let name = format!("{}/{}", settings.layer, topobuf::model::kind_name(kind)?);
-                let mut context = topobuf::Dataset {
-                    dimensions: info.dimensions.or(settings.dimensions).unwrap_or(2),
+                let name = format!("{}/{}", settings.layer, kind.as_str());
+                let mut context = Dataset {
+                    dimensions: info
+                        .dimensions
+                        .or(settings.dimensions)
+                        .unwrap_or(Dimensions::Xy),
                     ..Default::default()
                 };
                 context.set_reference(spool.reference().clone())?;
-                context.layers.push(topobuf::Layer {
+                context.layers.push(Layer {
                     name: name.clone(),
                     geometry_type: kind,
                     features: vec![],
@@ -172,10 +289,10 @@ pub fn export_from_client<W: Write>(
             let wkb: Option<Vec<u8>> = row.try_get(wkb_index)?;
             if let Some(bytes) = &wkb {
                 let parsed = topobuf::wkb::decode(bytes, &encoding.limits)?;
-                if let Some(srid) = parsed.srid {
-                    if spool.reference().source_srid.is_none() {
-                        spool.set_reference(catalog::reference(&mut tx, srid)?)?;
-                    }
+                if let Some(srid) = parsed.srid
+                    && spool.reference().source_srid().is_none()
+                {
+                    spool.set_reference(catalog::reference(&mut tx, srid)?)?;
                 }
             }
             let id: Option<Value> = id_index.map(|i| row.try_get(i)).transpose()?.flatten();
@@ -197,12 +314,13 @@ pub fn export_from_client<W: Write>(
     }
     // Release the snapshot before CPU-heavy topology building and compression.
     tx.commit()?;
-    spool.write_to(output, encoding)
+    Ok(spool.write_to(output, encoding)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn quotes_identifiers() {
         assert_eq!(
@@ -210,6 +328,7 @@ mod tests {
             "\"a\"\"b; DROP TABLE x\""
         );
     }
+
     #[test]
     fn rejects_nul_identifier() {
         assert!(identifier("bad\0column").is_err());
@@ -219,13 +338,11 @@ mod tests {
     #[ignore = "requires explicit TOPOBUF_TEST_DATABASE_URL pointing to a disposable PostGIS database"]
     fn live_postgis_cursor_roundtrip() {
         let url = std::env::var("TOPOBUF_TEST_DATABASE_URL").expect("test DSN is required");
-        let mut settings = ExportOptions::query("SELECT ST_AsEWKB(g) AS wkb, to_jsonb(id) AS id, jsonb_build_object('name','parcel-'||id,'nullable',NULL,'n',id*10) AS properties FROM (VALUES (1,ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))',4326)), (2,ST_GeomFromText('POLYGON((1 0,2 0,2 1,1 1,1 0))',4326)), (3,NULL::geometry)) AS v(id,g) ORDER BY id".to_string());
-        settings.allow_plaintext = true;
-        settings.batch_size = 1;
-        settings.null_geometry_type = Some(5);
-        let options = EncodeOptions {
-            ..Default::default()
-        };
+        let settings = ExportOptions::query("SELECT ST_AsEWKB(g) AS wkb, to_jsonb(id) AS id, jsonb_build_object('name','parcel-'||id,'nullable',NULL,'n',id*10) AS properties FROM (VALUES (1,ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))',4326)), (2,ST_GeomFromText('POLYGON((1 0,2 0,2 1,1 1,1 0))',4326)), (3,NULL::geometry)) AS v(id,g) ORDER BY id".to_string())
+            .with_allow_plaintext(true)
+            .with_batch_size(1)
+            .with_null_geometry_type(Some(GeometryKind::Polygon));
+        let options = EncodeOptions::default();
         let bytes = export(&url, &settings, Vec::new(), &options).unwrap();
         let ds = topobuf::decode(&bytes, &options.limits).unwrap();
         assert_eq!(ds.srid, Some(4326));
@@ -238,12 +355,12 @@ mod tests {
     #[ignore = "requires explicit TOPOBUF_TEST_DATABASE_URL pointing to a disposable PostGIS database"]
     fn live_postgis_coordinates_bit_exact() {
         use topobuf::{
-            wkb::{self, Dialect, Endian, WkbGeometry},
             Geometry,
+            wkb::{self, Dialect, Endian, WkbGeometry},
         };
         let url = std::env::var("TOPOBUF_TEST_DATABASE_URL").expect("test DSN is required");
         let g = WkbGeometry {
-            dimensions: 3,
+            dimensions: Dimensions::Xyz,
             srid: Some(3857),
             geometry: Geometry::LineString(vec![
                 [120.12345678901234, -0., f64::from_bits(1)],
