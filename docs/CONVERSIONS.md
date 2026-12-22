@@ -1,6 +1,6 @@
 # 转换与接入
 
-TopoBuf 0.2.2 的输入适配器共用 Geometry、Feature、Dataset、SpatialReference 和字段 Schema，输出采用原始 Float64 位模式及共享 Arc 编码。
+TopoBuf 0.3.0-alpha.1 的输入适配器共用 Geometry、Feature、Dataset、SpatialReference 和字段 Schema，输出采用原始 Float64 位模式及共享 Arc 编码。
 
 ## WKB / EWKB
 

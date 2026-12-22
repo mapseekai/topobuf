@@ -107,7 +107,14 @@ fn null_empty_and_missing_properties_are_distinct() {
     let ds = parse(
         json!({"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":null,"topobuf:geometryType":1},{"type":"Feature","id":"empty","properties":{"x":null},"geometry":{"type":"Point","coordinates":[]}},{"type":"Feature","properties":{"x":"value"},"geometry":{"type":"Point","coordinates":[1,2]}}]}),
     );
-    let b = encode(&ds, &options()).unwrap();
+    let b = encode(
+        &ds,
+        &EncodeOptions {
+            partition: Partition::Sequential,
+            ..options()
+        },
+    )
+    .unwrap();
     assert_eq!(decode(&b, &Limits::default()).unwrap(), ds);
 }
 #[test]

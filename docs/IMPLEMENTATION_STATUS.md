@@ -1,4 +1,4 @@
-# TopoBuf 0.2.2 能力说明
+# TopoBuf 0.3.0-alpha.1 能力说明
 
 格式版本：wire 0.2。实现由 Rust 核心库、CLI、PostGIS 适配器、浏览器 WASM、TypeScript SDK 和 Worker 后端组成。
 
@@ -12,7 +12,7 @@ Point EMPTY、整体 MultiPoint EMPTY、空线、空面，以及 MultiLineString
 
 Chunk 内采用共享 Arc 表、层级 offsets 和方向引用。同一块内多个图层可共享完全相同的坐标路径。每个块具有独立字典、拓扑和压缩流，支持并行任务分配与局部读取。
 
-容器提供 Metadata、顺序 Chunk frame、尾部索引及 Footer。NONE、Gzip、Brotli、Zstd 四种模式均具有编解码路径；Metadata、Chunk 和 Index 使用 CRC32C 检查完整性。
+容器提供 Metadata、顺序 Chunk frame、尾部索引及 Footer。NONE、Gzip、Brotli、Zstd 和 ShuffleZstd 五种模式均具有编解码路径；Metadata、Chunk 和 Index 使用 CRC32C 检查完整性。
 
 ## 数据语义
 
@@ -42,6 +42,4 @@ Vite + TypeScript + Canvas 演示提供 URL、本地文件、样例和图层选�
 
 ## 验证依据
 
-功能回归覆盖 108 项 Rust 测试、独立 WKB/EWKB 字节往返、Schema/CRS 回归以及分阶段数据库测试。浏览器在 Chromium、Firefox、WebKit 中验证四种压缩、Buffer 所有权、网络协议、取消恢复和生产构建。
-
-building 与 LUCC 真实数据基准同时记录文件体积、完整读取、导出时间、内存、保真指纹和 Arc 复用；LUCC 进一步提供逐字节空间分解。各执行批次与实测条件见 [验证总览](VERIFICATION.md) 和 [基准总览](BENCHMARKS.md)。
+本版测试步骤见[本地预览包](PREVIEW.zh-CN.md)。旧版测试记录和真实数据基准分别见[验证总览](VERIFICATION.md)和[基准总览](BENCHMARKS.md)。

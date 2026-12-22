@@ -20,5 +20,11 @@
     "@types/node": "22.19.11",
     "@topobuf/js": "workspace:*",
     "@topobuf/worker": "workspace:*"
+  },
+  "version": "0.3.0-alpha.1",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mapseekai/topobuf.git"
   }
 }

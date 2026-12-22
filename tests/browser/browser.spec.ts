@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 test.beforeEach(async ({ page }) => { await page.goto('/tests/browser/'); await page.waitForFunction(() => !!(window as any).topobufTests); });
-for (const codec of ['none', 'gzip', 'brotli', 'zstd']) for (const worker of [false, true]) {
+for (const codec of ['none', 'gzip', 'brotli', 'zstd', 'shuffle-zstd']) for (const worker of [false, true]) {
   test(`${codec}: ${worker ? 'Worker' : 'direct WASM'} bit-exact columns`, async ({ page }) => {
     const r = await page.evaluate(({ codec, worker }) => (window as any).topobufTests.roundtrip(codec, worker), { codec, worker });
     expect(r.exact).toBe(true); expect(r.layers).toBe(7);
@@ -27,4 +27,14 @@ test('Canvas demo loads owned columns and draws another layer', async ({ page })
 
 for (const worker of [false, true]) test(`XY WKB fixture bit-exact: worker=${worker}`, async ({ page }) => {
   expect(await page.evaluate(worker => (window as any).topobufTests.xyTest(worker), worker)).toBe(true);
+});
+
+for (const worker of [false, true]) test(`two layers share a reversed XYZ arc: worker=${worker}`, async ({ page }) => {
+  const layers = await page.evaluate(worker => (window as any).topobufTests.jointTest(worker), worker);
+  expect(layers).toHaveLength(2);
+  expect(layers[0].refs).toHaveLength(1);
+  expect(layers[1].refs).toEqual([layers[0].refs[0] ^ 1]);
+  expect(layers[0].bits).toHaveLength(2);
+  expect(layers[0].bits[0].slice(1)).toEqual(['8000000000000000', '0000000000000001']);
+  expect(layers[1].bits).toEqual([...layers[0].bits].reverse());
 });

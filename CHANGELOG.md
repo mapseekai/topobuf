@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0-alpha.1 (local preview)
+
+- Default to joint Morton partitioning across layers. Use `--partition sequential` for the previous per-layer input order or `--partition layer` for independent spatial sorting. Rust callers with exhaustive `EncodeOptions` literals must supply `partition`.
+- Sort NDJSON and PostGIS records in bounded batches and merge them from one temporary file.
+- Add a lazy chunk index for Rust and browser queries.
+- Add `shuffle-zstd` and `auto-zstd`. Codec 4 requires the new reader. The default remains Zstd on wire 0.2.
+- Ship the schema inside the Rust core crate. Use `crates/topobuf/proto/topobuf.proto` in build tools.
+- Use Apache-2.0. Add local package checks and a build workflow without publishing.
+
+NDJSON 和 PostGIS 使用单个临时文件分批排序和归并。默认跨图层联合空间分块。依赖原始图层内行号时使用 `--partition sequential`，逐层空间排序使用 `--partition layer`。Rust 完整结构体字面量需补充 `EncodeOptions.partition`。预览版还提供内存分层索引和无损坐标字节重排。旧版读取器无法读取压缩编号 4。协议文件已移到核心 crate 目录。
+
 ## 文档更新 — 2026-09-28
 
 - 新增 building / LUCC 真实数据基准总览、内部空间占用与机器可读证据。

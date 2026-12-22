@@ -42,7 +42,7 @@ def main():
                     for big in [False, True]:
                         original = source(kind, dimensions, ewkb, big)
                         dialect = 'ewkb' if ewkb else 'wkb'
-                        for codec in ['none', 'gzip', 'brotli', 'zstd']:
+                        for codec in ['none', 'gzip', 'brotli', 'zstd', 'shuffle-zstd']:
                             key = f'{kind}-{dimensions}-{dialect}-{big}-{codec}'
                             src = directory / (key + '.' + dialect)
                             out = directory / (key + '.topobuf')
@@ -60,10 +60,10 @@ def main():
         for flag in ['--scale', '--grid-size']:
             invoke('encode', src, directory / 'forbidden.topobuf', flag, '1', success=False)
     report = {'wire_version': '0.2', 'coordinate_storage': 'FLOAT64_BITS',
-        'exact_binary_roundtrips': count, 'codecs': ['none','gzip','brotli','zstd'],
+        'exact_binary_roundtrips': count, 'codecs': ['none','gzip','brotli','zstd', 'shuffle-zstd'],
         'removed_lossy_flags_rejected': 2,
         'source': 'Python struct binary64; independent of Rust WKB writer',
-        'coverage': 'Point/LineString x XY/XYZ x WKB/EWKB x little/big-endian x four codecs'}
+        'coverage': 'Point/LineString x XY/XYZ x WKB/EWKB x little/big-endian x five codecs'}
     path = ROOT / 'out/lossless-cli-report.json'
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(report, indent=2) + '\n')

@@ -1,11 +1,12 @@
 {
   "name": "@topobuf/worker",
-  "version": "0.2.2",
+  "version": "0.3.0-alpha.1",
   "private": true,
   "type": "module",
   "files": [
     "dist",
-    "wasm"
+    "wasm",
+    "LICENSE"
   ],
   "exports": {
     ".": {
@@ -16,5 +17,11 @@
   },
   "dependencies": {
     "@topobuf/js": "workspace:*"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mapseekai/topobuf.git",
+    "directory": "packages/topobuf-worker"
   }
 }

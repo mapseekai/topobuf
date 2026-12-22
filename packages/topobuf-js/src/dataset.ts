@@ -1,3 +1,4 @@
+import { PackedTree } from './spatial.js';
 import { aborted, check, integer, safeNumber } from './errors.js';
 import { FrameCache } from './cache.js';
 import { Gate } from './gate.js';
@@ -9,6 +10,7 @@ export interface OpenOptions {
   cacheBytes?: number; maxConcurrentReads?: number; maxQueuedReads?: number; signal?: AbortSignal;
 }
 export class TopoBufDataset {
+  private tree?: PackedTree;
   private closed = false; private readonly cache: FrameCache; private readonly gate: Gate;
   private constructor(private readonly source: ByteSource, private readonly info: Metadata,
     private readonly chunks: readonly ChunkEntry[], private readonly decoder: DecoderSession, options: OpenOptions) {
@@ -44,8 +46,7 @@ export class TopoBufDataset {
   queryBBox(bbox: BBox): readonly ChunkEntry[] {
     check(!this.closed, 'CLOSED', 'Dataset is closed');
     check(bbox.length === 4 && bbox.every(Number.isFinite) && bbox[0] <= bbox[2] && bbox[1] <= bbox[3], 'BBOX', 'Invalid bbox');
-    return this.chunks.filter(e => e.bbox && e.bbox.min[0]! <= bbox[2] && e.bbox.max[0]! >= bbox[0]
-      && e.bbox.min[1]! <= bbox[3] && e.bbox.max[1]! >= bbox[1]);
+    return (this.tree ??= new PackedTree(this.chunks)).query(bbox);
   }
   async readChunk(position: number, options: { signal?: AbortSignal } = {}): Promise<ChunkView> {
     integer(position, 0, this.chunks.length - 1, 'chunk position');

@@ -40,12 +40,13 @@ fn assert_exact(a: &Dataset, b: &Dataset) {
         }
     }
 }
-fn codecs() -> [Compression; 4] {
+fn codecs() -> [Compression; 5] {
     [
         Compression::None,
         Compression::Gzip,
         Compression::Brotli,
         Compression::Zstd,
+        Compression::ShuffleZstd,
     ]
 }
 fn roundtrip(ds: &Dataset) {
@@ -356,5 +357,213 @@ fn malformed_float_bbox_rejected_without_panic() {
         let mut bad = c.clone();
         bad.layers[0].bbox = Some(bbox);
         assert!(codec::decode_chunk(&bad, &m, &Limits::default()).is_err());
+    }
+}
+
+#[test]
+fn spatial_order_and_multilevel_query_preserve_features() {
+    let mut ds = dataset(Geometry::Point(None), 3);
+    let rows = &mut ds.layers[0].features;
+    for i in (0..530u64).rev() {
+        let mut f = Feature::new(Geometry::Point(Some([
+            (i % 29) as f64,
+            (i / 29) as f64,
+            -0.,
+        ])));
+        f.id = Some(FeatureId::Unsigned(i));
+        f.properties.insert("key".into(), i.into());
+        rows.push(f);
+    }
+    spatial::sort_dataset(&mut ds);
+    let rows = &ds.layers[0].features;
+    assert_eq!(rows[0].id, Some(FeatureId::Unsigned(0)));
+    assert_eq!(rows.last().unwrap().geometry, Some(Geometry::Point(None)));
+    for f in &rows[..530] {
+        let i = f.properties["key"].as_u64().unwrap();
+        assert_eq!(f.id, Some(FeatureId::Unsigned(i)));
+        assert_eq!(
+            f.geometry,
+            Some(Geometry::Point(Some([
+                (i % 29) as f64,
+                (i / 29) as f64,
+                -0.
+            ])))
+        );
+    }
+    let bytes = encode(
+        &ds,
+        &EncodeOptions {
+            compression: Compression::ShuffleZstd,
+            chunk_features: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_exact(&ds, &decode(&bytes, &Limits::default()).unwrap());
+    let r = Reader::open(Cursor::new(bytes), Limits::default()).unwrap();
+    for x in -3..33 {
+        let x = x as f64;
+        let linear: Vec<_> = r
+            .index()
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                let b = e.bbox.as_ref()?;
+                (b.min[0] <= x + 2. && b.max[0] >= x && b.min[1] <= 10. && b.max[1] >= 2.)
+                    .then_some(i)
+            })
+            .collect();
+        assert_eq!(r.query_bbox([x, 2., x + 2., 10.]).unwrap(), linear);
+    }
+}
+
+#[test]
+fn shuffle_tiles_and_crc_cover_original_words() {
+    let ds = dataset(
+        Geometry::MultiPoint(
+            (0..2049)
+                .map(|i| [i as f64, -0., f64::from_bits(i)])
+                .collect(),
+        ),
+        3,
+    );
+    let mut bytes = encode(
+        &ds,
+        &EncodeOptions {
+            compression: Compression::ShuffleZstd,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_exact(&ds, &decode(&bytes, &Limits::default()).unwrap());
+    let r = Reader::open(Cursor::new(&bytes), Limits::default()).unwrap();
+    let offset = r.index().entries[0].offset as usize;
+    assert_eq!(bytes[offset + 4], 4);
+    bytes[offset + 4] = 3;
+    assert!(decode(&bytes, &Limits::default())
+        .unwrap_err()
+        .to_string()
+        .contains("CRC32C"));
+}
+
+#[test]
+fn auto_zstd_uses_smaller_frame_and_never_writes_policy_id() {
+    let mut ds = dataset(Geometry::Point(None), 2);
+    let rows = &mut ds.layers[0].features;
+    rows.clear();
+    for i in 0..2048 {
+        let x = if i < 1024 {
+            (i % 3) as f64
+        } else {
+            120. + (i as f64 * 0.001)
+        };
+        rows.push(Feature::new(Geometry::Point(Some([x, x + 0.5, 0.]))));
+    }
+    let frames = |compression| {
+        let bytes = encode(
+            &ds,
+            &EncodeOptions {
+                compression,
+                partition: topobuf::Partition::Sequential,
+                chunk_features: 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_exact(&ds, &decode(&bytes, &Limits::default()).unwrap());
+        let r = Reader::open(Cursor::new(&bytes), Limits::default()).unwrap();
+        r.index()
+            .entries
+            .iter()
+            .map(|e| (e.length, bytes[e.offset as usize + 4]))
+            .collect::<Vec<_>>()
+    };
+    let plain = frames(Compression::Zstd);
+    let split = frames(Compression::ShuffleZstd);
+    let auto = frames(Compression::AutoZstd);
+    assert_eq!(auto, vec![plain[0].min(split[0]), plain[1].min(split[1])]);
+    assert_eq!((auto[0].1, auto[1].1), (3, 4));
+    assert!(Compression::try_from(255).is_err());
+}
+
+#[test]
+fn partition_modes_share_reversed_xyz_only_in_joint_chunks() {
+    assert_eq!(EncodeOptions::default().partition, Partition::Spatial);
+    let mut ds = dataset(Geometry::LineString(vec![]), 3);
+    ds.layers[0].features.clear();
+    let mut second = ds.layers[0].clone();
+    second.name = "reverse".into();
+    ds.layers.push(second);
+    for (layer, l) in ds.layers.iter_mut().enumerate() {
+        for i in [3, 0, 2, 1] {
+            let x = i as f64;
+            let mut path = vec![
+                [x, -0., f64::from_bits(1)],
+                [x + 0.125, 0.1, 1.0f64.next_up()],
+            ];
+            if layer == 1 {
+                path.reverse();
+            }
+            let mut f = Feature::new(Geometry::LineString(path));
+            f.id = Some(FeatureId::Unsigned(i));
+            f.properties
+                .insert("value".into(), serde_json::json!(layer * 10 + i as usize));
+            l.features.push(f);
+        }
+    }
+    for partition in [Partition::Spatial, Partition::Layer, Partition::Sequential] {
+        let o = EncodeOptions {
+            partition,
+            chunk_features: 3,
+            chunk_coordinates: 4,
+            ..Default::default()
+        };
+        let mut spool = Spool::new(
+            Cursor::new(vec![]),
+            ds.name.clone(),
+            Some(3),
+            ds.srid,
+            Limits::default(),
+        )
+        .unwrap();
+        spool.set_reference(ds.reference()).unwrap();
+        for i in 0..4 {
+            for l in &ds.layers {
+                spool
+                    .push_feature(
+                        &l.name,
+                        l.geometry_type,
+                        l.features[i].clone(),
+                        Some(3),
+                        ds.srid,
+                    )
+                    .unwrap();
+            }
+        }
+        let mut expected = ds.clone();
+        if partition != Partition::Sequential {
+            spatial::sort_dataset(&mut expected);
+        }
+        for bytes in [
+            encode(&ds, &o).unwrap(),
+            spool.write_to(vec![], &o).unwrap(),
+        ] {
+            assert_exact(&expected, &decode(&bytes, &Limits::default()).unwrap());
+            let mut reader = Reader::open(Cursor::new(bytes), Limits::default()).unwrap();
+            assert_eq!(reader.index().entries.len(), 4);
+            for i in 0..4 {
+                let c = reader.read_chunk_proto(i).unwrap();
+                let joint = partition == Partition::Spatial;
+                assert_eq!(c.layers.len(), if joint { 2 } else { 1 });
+                assert_eq!(c.arcs.unwrap().offsets.len() - 1, if joint { 1 } else { 2 });
+                for l in c.layers {
+                    assert_eq!(
+                        l.row_start,
+                        if joint { i as u64 } else { (i % 2 * 2) as u64 }
+                    );
+                }
+            }
+        }
     }
 }

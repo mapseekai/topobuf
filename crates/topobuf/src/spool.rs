@@ -1,6 +1,6 @@
 //! Two-pass disk spool: infer a global schema and exact bounds without retaining all rows.
 use crate::{
-    codec::{self, ChunkInput},
+    codec,
     columns::LayerAccumulator,
     coordinates::{self, Float64Codec},
     model::*,
@@ -9,22 +9,24 @@ use crate::{
     EncodeOptions, Result, Writer,
 };
 use anyhow::{bail, ensure, Context};
-use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::{BufRead, Read, Seek, SeekFrom, Write},
+    io::{BufRead, BufWriter, Read, Seek, Write},
 };
 
-#[derive(Serialize, Deserialize)]
-struct RecordHeader {
-    layer_id: u32,
-    geometry_type: i32,
-    id: Option<FeatureId>,
-    properties: Properties,
+mod sort;
+
+// Preserve the original JSON record size for chunk budget decisions even
+// though the disk representation now uses a binary prefix and an (id, props) tuple.
+fn header_overhead(layer: u32) -> usize {
+    const FULL: usize = br#"{"layer_id":0,"geometry_type":0,"id":null,"properties":{}}"#.len();
+    FULL - b"[null,{}]".len() + layer.checked_ilog10().unwrap_or(0) as usize
 }
 
+/// Disk staging for streaming encoders. Use an empty, seekable store that
+/// permits overwriting existing bytes. Runs are sorted in place at write time.
 pub struct Spool<S: Read + Write + Seek> {
-    storage: S,
+    storage: BufWriter<S>,
     name: String,
     dimensions: Option<u32>,
     reference: crate::SpatialReference,
@@ -37,6 +39,8 @@ pub struct Spool<S: Read + Write + Seek> {
     bytes: u64,
     max_bytes: u64,
     rows: u64,
+    extents: sort::Extents,
+    run_bytes: usize,
 }
 impl<S: Read + Write + Seek> Spool<S> {
     pub fn new(
@@ -50,7 +54,7 @@ impl<S: Read + Write + Seek> Spool<S> {
             ensure!(matches!(d, 2 | 3), "dimensions must be 2 or 3");
         }
         Ok(Self {
-            storage,
+            storage: BufWriter::with_capacity(256 << 10, storage),
             name,
             dimensions,
             reference: crate::SpatialReference {
@@ -66,6 +70,8 @@ impl<S: Read + Write + Seek> Spool<S> {
             bytes: 0,
             max_bytes: 16 * 1024 * 1024 * 1024,
             rows: 0,
+            extents: Default::default(),
+            run_bytes: sort::RUN_BYTES,
         })
     }
     pub fn reference(&self) -> &crate::SpatialReference {
@@ -270,17 +276,13 @@ impl<S: Read + Write + Seek> Spool<S> {
             estimate <= self.limits.max_proto_bytes,
             "one feature's property data exceeds spool record budget"
         );
+        let xy = crate::spatial::center(&feature).unwrap_or([f64::INFINITY; 2]);
         let Feature {
             id,
             geometry,
             properties,
         } = feature;
-        let header = serde_json::to_vec(&RecordHeader {
-            layer_id: index,
-            geometry_type: kind,
-            id,
-            properties,
-        })?;
+        let header = serde_json::to_vec(&(id, properties))?;
         let body = if let Some(geometry) = geometry {
             wkb::encode(
                 &WkbGeometry {
@@ -295,11 +297,11 @@ impl<S: Read + Write + Seek> Spool<S> {
             vec![]
         };
         ensure!(
-            header.len() <= self.limits.max_proto_bytes
+            header.len() + header_overhead(index) <= self.limits.max_proto_bytes
                 && body.len() <= self.limits.max_input_bytes,
             "spool record byte limit exceeded"
         );
-        let size = 8u64
+        let size = (sort::PREFIX as u64)
             .checked_add(header.len() as u64)
             .and_then(|v| v.checked_add(body.len() as u64))
             .context("spool size overflow")?;
@@ -315,13 +317,17 @@ impl<S: Read + Write + Seek> Spool<S> {
             .write_all(&u32::try_from(header.len())?.to_le_bytes())?;
         self.storage
             .write_all(&u32::try_from(body.len())?.to_le_bytes())?;
+        self.storage.write_all(&index.to_le_bytes())?;
+        self.storage.write_all(&xy[0].to_le_bytes())?;
+        self.storage.write_all(&xy[1].to_le_bytes())?;
         self.storage.write_all(&header)?;
         self.storage.write_all(&body)?;
+        self.extents.observe(index, xy);
         self.rows += 1;
         Ok(())
     }
 
-    pub fn write_to<W: Write>(mut self, output: W, options: &EncodeOptions) -> Result<W> {
+    pub fn write_to<W: Write>(self, output: W, options: &EncodeOptions) -> Result<W> {
         ensure!(
             options.chunk_features > 0 && options.chunk_coordinates > 0,
             "chunk limits must be positive"
@@ -349,87 +355,40 @@ impl<S: Read + Write + Seek> Spool<S> {
                 .collect(),
         };
         codec::validate_metadata(&metadata, &options.limits)?;
-        let mut rows = vec![0; metadata.layers.len()];
-        let mut writer = Writer::new(output, metadata, options.clone())?;
-        self.storage.flush()?;
-        self.storage.seek(SeekFrom::Start(0))?;
-        let mut groups: BTreeMap<u32, Vec<Feature>> = BTreeMap::new();
-        let mut feature_count = 0;
-        let mut coordinate_count = 0;
-        let mut input_bytes = 0usize;
-        loop {
-            let mut lens = [0u8; 8];
-            if self.storage.read(&mut lens[..1])? == 0 {
-                break;
-            }
-            self.storage.read_exact(&mut lens[1..])?;
-            let hl = u32::from_le_bytes(lens[..4].try_into().unwrap()) as usize;
-            let bl = u32::from_le_bytes(lens[4..].try_into().unwrap()) as usize;
-            ensure!(
-                hl <= self.limits.max_proto_bytes && bl <= self.limits.max_input_bytes,
-                "corrupt spool record length"
-            );
-            let mut h = vec![0; hl];
-            let mut b = vec![0; bl];
-            self.storage.read_exact(&mut h)?;
-            self.storage.read_exact(&mut b)?;
-            let header: RecordHeader = serde_json::from_slice(&h)?;
+        let mut storage = self.storage.into_inner().map_err(|e| e.into_error())?;
+        storage.flush()?;
+        let mut merge = sort::Merge::new(
+            storage,
+            self.bytes,
+            self.extents,
+            options.partition,
+            self.limits.clone(),
+            self.run_bytes,
+        )?;
+        let writer = Writer::new(output, metadata, options.clone())?;
+        let mut buf = Vec::new();
+        let records = (0..self.rows).map(|_| -> Result<_> {
+            let h = merge.pop(&mut buf)?.context("missing spool record")?;
+            let (header, b) = buf.split_at(h.header);
+            let (id, properties) = serde_json::from_slice(header)?;
             let geometry = if b.is_empty() {
                 None
             } else {
-                Some(wkb::decode(&b, &self.limits)?.geometry)
+                Some(wkb::decode(b, &self.limits)?.geometry)
             };
-            let n = geometry.as_ref().map_or(0, Geometry::coordinate_count);
-            ensure!(
-                n <= options.chunk_coordinates,
-                "one feature exceeds chunk coordinate budget"
-            );
-            if feature_count > 0
-                && (feature_count >= options.chunk_features
-                    || coordinate_count + n > options.chunk_coordinates
-                    || input_bytes + hl + bl > options.limits.max_proto_bytes / 2)
-            {
-                flush(&mut writer, &mut groups, &mut rows)?;
-                feature_count = 0;
-                coordinate_count = 0;
-                input_bytes = 0;
-            }
-            groups.entry(header.layer_id).or_default().push(Feature {
-                geometry,
-                id: header.id,
-                properties: header.properties,
-            });
-            feature_count += 1;
-            coordinate_count += n;
-            input_bytes += hl + bl;
-        }
-        if feature_count > 0 {
-            flush(&mut writer, &mut groups, &mut rows)?;
-        }
-        writer.finish()
+            Ok((
+                h.layer,
+                Feature {
+                    geometry,
+                    id,
+                    properties,
+                },
+                buf.len() + header_overhead(h.layer),
+            ))
+        });
+        crate::container::write_records(writer, options, records)
     }
 }
-fn flush<W: Write>(
-    writer: &mut Writer<W>,
-    groups: &mut BTreeMap<u32, Vec<Feature>>,
-    rows: &mut [u64],
-) -> Result<()> {
-    let inputs: Vec<_> = groups
-        .iter()
-        .map(|(id, features)| ChunkInput {
-            layer_id: *id,
-            row_start: rows[*id as usize],
-            features,
-        })
-        .collect();
-    writer.write_batch(&inputs)?;
-    for (id, features) in groups.iter() {
-        rows[*id as usize] += features.len() as u64;
-    }
-    groups.clear();
-    Ok(())
-}
-
 /// Read a line without allocating beyond the supplied bound, including its newline.
 pub fn read_line_limited<R: BufRead>(
     reader: &mut R,
@@ -454,6 +413,97 @@ pub fn read_line_limited<R: BufRead>(
         reader.consume(n);
         if done {
             return Ok(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{encode, Partition};
+    use std::io::Cursor;
+
+    #[test]
+    fn external_runs_match_in_memory_bytes_for_all_orders() -> Result<()> {
+        let mut ds = Dataset {
+            name: "external".into(),
+            dimensions: 3,
+            ..Default::default()
+        };
+        for l in 0..12 {
+            let mut layer = Layer {
+                name: format!("L{l}"),
+                geometry_type: 1,
+                features: vec![],
+            };
+            for i in 0..37 {
+                let x = match i % 7 {
+                    0 => f64::MAX,
+                    1 => -f64::MAX,
+                    2 => -0.,
+                    _ => 1.0f64.next_up(),
+                };
+                let geometry = match i % 11 {
+                    0 => None,
+                    1 => Some(Geometry::Point(None)),
+                    _ => Some(Geometry::Point(Some([
+                        x,
+                        ((i * 7 + l) % 9) as f64,
+                        f64::from_bits(1),
+                    ]))),
+                };
+                let mut properties = Properties::new();
+                properties.insert(
+                    "label".into(),
+                    serde_json::json!("a".repeat(if i == 17 { 4096 } else { i % 4 })),
+                );
+                layer.features.push(Feature {
+                    geometry,
+                    id: Some(FeatureId::Unsigned(i as u64)),
+                    properties,
+                });
+            }
+            ds.layers.push(layer);
+        }
+        for partition in [Partition::Spatial, Partition::Layer, Partition::Sequential] {
+            let options = EncodeOptions {
+                partition,
+                chunk_features: 19,
+                ..Default::default()
+            };
+            let expected = encode(&ds, &options)?;
+            // Force ties across runs, oversized singleton records, and partial
+            // prefixes at the boundary of a run.
+            for run_bytes in [127, 1024, 8192] {
+                let mut s = Spool::new(
+                    Cursor::new(Vec::new()),
+                    ds.name.clone(),
+                    Some(3),
+                    None,
+                    Limits::default(),
+                )?;
+                s.run_bytes = run_bytes;
+                for i in 0..37 {
+                    for l in &ds.layers {
+                        s.push_feature(&l.name, 1, l.features[i].clone(), Some(3), None)?;
+                    }
+                }
+                let result = s.write_to(Vec::new(), &options)?;
+                assert!(result == expected, "{partition:?}, run size {run_bytes}");
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn spool_header_preserves_chunk_accounting() {
+        for id in [0, 9, 10, 99, 100, 4095] {
+            let old =
+                serde_json::json!({"layer_id":id,"geometry_type":6,"id":"z","properties":{"x":1}});
+            let new = serde_json::json!(["z",{"x":1}]);
+            assert_eq!(
+                old.to_string().len(),
+                new.to_string().len() + header_overhead(id)
+            );
         }
     }
 }

@@ -1,0 +1,1 @@
+select to_jsonb(2*e.id-1+v.n) as id, ST_AsEWKB(case when v.n=0 then e.geom else ST_StartPoint(e.geom) end) as wkb, jsonb_build_object('parent',e.parent) as properties from edge_vertex e cross join (values(0),(1)) v(n) order by e.id,v.n

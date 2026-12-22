@@ -8,9 +8,13 @@ import { TopoBufWorkerPool } from '@topobuf/worker';
 const pool = new TopoBufWorkerPool({ size: 2 });
 try {
   const ds = await TopoBufDataset.open('/data/parcels.topobuf', { backend: pool });
-  try { const chunk = await ds.readChunk(0); consume(chunk); }
+  try { if (ds.entries().length) console.log(await ds.readChunk(0)); }
   finally { ds.close(); }
 } finally { pool.close(); }
 ```
 
-一个 pool 同时绑定一个 dataset；各 Worker 独立拥有自己的 WASM 实例与拓扑数据。详细生命周期、取消和部署要求见 [浏览器接入文档](../../docs/BROWSER.md)。
+一个 pool 同时绑定一个 dataset；各 Worker 独立拥有自己的 WASM 实例与拓扑数据。关闭数据集后再关闭 pool。
+
+Install the matching local tarballs for `@topobuf/js` and `@topobuf/worker`. Use one pool per open dataset. Close the dataset before closing the pool. Each worker owns its WASM instance.
+
+Apache-2.0. See `LICENSE`.

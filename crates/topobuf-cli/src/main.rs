@@ -44,6 +44,12 @@ enum Command {
 }
 #[derive(Args, Clone)]
 struct Encoding {
+    /// Chunk layout: spatial (joint Morton), layer (per-layer Morton), sequential (input order per layer).
+    #[arg(long, default_value = "spatial")]
+    partition: topobuf::Partition,
+    /// Alias for --partition layer.
+    #[arg(long, conflicts_with = "partition")]
+    spatial_sort: bool,
     #[arg(long, default_value = "zstd")]
     compression: Compression,
     #[arg(long, default_value_t = 10_000)]
@@ -56,6 +62,11 @@ struct Encoding {
 impl Encoding {
     fn options(&self) -> EncodeOptions {
         EncodeOptions {
+            partition: if self.spatial_sort {
+                topobuf::Partition::Layer
+            } else {
+                self.partition
+            },
             compression: self.compression,
             chunk_features: self.chunk_features,
             chunk_coordinates: self.chunk_coordinates,
