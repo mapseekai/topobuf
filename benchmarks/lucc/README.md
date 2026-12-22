@@ -27,4 +27,4 @@ python3 benchmarks/lucc/report.py
 
 ## 验证结果
 
-9,384 个 XY MultiPolygon、4,345,620 个坐标和 25 个属性字段按唯一 `osm_id` 对齐校验，并按实际字节做字段分解。完整数据见 [LUCC 报告](../../docs/benchmarks/LUCC-2026-09-28.md)、[基准总览](../../docs/BENCHMARKS.md) 和 [机器可读记录](../../docs/benchmarks/data/LUCC-2026-09-28.json)。
+9,384 个 XY MultiPolygon、4,345,620 个坐标和 25 个属性字段按唯一 `osm_id` 对齐校验，并按实际字节做字段分解。完整数据见 [LUCC 报告](../../docs/benchmarks/LUCC-2026-09-28.md)、[基准总览](../../docs/benchmarks/README.md) 和 [机器可读记录](../../docs/benchmarks/data/LUCC-2026-09-28.json)。

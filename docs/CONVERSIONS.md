@@ -13,10 +13,10 @@ TopoBuf 0.3.0-alpha.1 的各输入适配器共用同一套 `Geometry`、`Feature
 无损验收标准是每个 XY/XYZ 分量的 `to_bits()` 一致，且部件、环、顶点顺序和重复次数不变。输出封装按指定字节序和方言生成，EMPTY 按空几何语义恢复。相同封装条件下的规范化 WKB 样例另有逐字节往返校验。
 
 ```sh
-./target/release/topobuf encode input.ewkb out/data.topobuf
-./target/release/topobuf encode input.ewkb out/known-crs.topobuf --epsg 4326
-./target/release/topobuf decode out/data.topobuf out/first.ewkb --to ewkb --feature-index 0
-./target/release/topobuf decode out/data.topobuf out/first.wkb --to wkb --feature-index 0 --big-endian
+topobuf encode input.ewkb out/data.topobuf
+topobuf encode input.ewkb out/known-crs.topobuf --epsg 4326
+topobuf decode out/data.topobuf out/first.ewkb --to ewkb --feature-index 0
+topobuf decode out/data.topobuf out/first.wkb --to wkb --feature-index 0 --big-endian
 ```
 
 导出单个 WKB/EWKB 时用 `--feature-index` 指定要素，多图层文件可附加 `--layer`。批量记录和 NULL 几何请使用 NDJSON，以分别保留 NULL 与 EMPTY。
@@ -97,6 +97,6 @@ SRID 通过 `spatial_ref_sys` 映射为 `authority`/`code` 或 WKT，并与 `sou
 
 ## 数据集验证
 
-[building 报告](benchmarks/BUILDING-2026-09-28.md) 和 [LUCC 报告](benchmarks/LUCC-2026-09-28.md) 记录了原始精度转换、属性校验、文件体积与读取速度。汇总对比见 [基准总览](BENCHMARKS.md)，复现步骤见 [TESTING.md](TESTING.md)。
+[building 报告](benchmarks/BUILDING-2026-09-28.md) 和 [LUCC 报告](benchmarks/LUCC-2026-09-28.md) 记录了原始精度转换、属性校验、文件体积与读取速度。汇总对比见 [基准报告总览](benchmarks/README.md)，复现步骤见 [TESTING.md](TESTING.md)。
 
 相关规范见 [PostGIS ST_AsEWKB](https://postgis.net/docs/ST_AsEWKB.html)、[GEOS WKB](https://libgeos.org/specifications/wkb/) 和 [TopoJSON 规范](https://github.com/topojson/topojson-specification)。

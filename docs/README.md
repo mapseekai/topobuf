@@ -1,21 +1,27 @@
 # TopoBuf 文档
 
-这里汇总 TopoBuf 0.3.0-alpha.1 的规范、接入指南、验证记录与基准报告。
+TopoBuf 0.3.0-alpha.1（wire 0.2）的文档按使用场景分为四类。
 
-| 文档 | 内容 |
-|---|---|
-| [构建预览包](PREVIEW.zh-CN.md) | 本地构建、安装与校验（另有 [英文版](PREVIEW.md)） |
-| [命令行示例](CLI.md) | 预览包 CLI 解压、校验与分块参数用法（中英双语） |
-| [空间读写对照](SPATIAL-BENCHMARK.md) | 空间排序、分层索引和无损压缩对体积、写入及视口读取的影响 |
-| [多图层分块对照](PARTITION-BENCHMARK.md) | `spatial`、`layer`、`sequential` 三种分块模式的共享率、体积与耗时 |
-| [能力说明](IMPLEMENTATION_STATUS.md) | 几何、坐标、属性、转换、分块和浏览器能力清单 |
-| [格式规范](FORMAT.md) | wire 0.2 字段、字节布局、引用和校验规则 |
-| [转换与接入](CONVERSIONS.md) | WKB/EWKB、GeoJSON、TopoJSON、PostGIS 和 NDJSON |
-| [浏览器接口](BROWSER.md) | TypeScript、WASM、TypedArray、HTTP Range 和 Worker |
-| [架构与资源管理](ARCHITECTURE.md) | 执行路径、数据上下文、内存所有权与预算 |
-| [验证总览](VERIFICATION.md) | 功能回归、浏览器测试与真实数据指标 |
-| [真实数据基准](BENCHMARKS.md) | building 和 LUCC 的体积、读取、内存与字节分解 |
-| [测试与复现](TESTING.md) | 编译、测试、数据库与基准的运行步骤 |
-| [版本变更](../CHANGELOG.md) | 各版本的改动与接入变化 |
+## 使用与接入
 
-首次构建与试用看中文 [README](../README.zh-CN.md)，选型对比看 [基准总览](BENCHMARKS.md)。
+- [命令行示例](CLI.md)（中英双语，解压预览包后的 `encode`、`inspect`、`decode`、`validate` 用法）
+- [转换与接入](CONVERSIONS.md)（WKB/EWKB、NDJSON、GeoJSON、TopoJSON、PostGIS 和 Rust API）
+- [浏览器运行时（中文）](BROWSER.md)（TS/WASM 解码、TypedArray 所有权、HTTP Range 与 Worker 部署）
+- [Read a viewport in the browser（English）](BROWSER.en.md)（快速构建与按视口请求分块）
+
+## 协议与架构
+
+- [wire 0.2 格式规范](FORMAT.md)（字段布局、坐标位模式、Arc 引用、ShuffleZstd 与校验规则）
+- [架构与资源管理](ARCHITECTURE.md)（执行路径、外部排序、16 叉内存索引、预算与默认上限）
+
+## 性能基准
+
+- [基准报告总览](benchmarks/README.md)（汇总 `0.3.0-alpha.1` 空间排序、分块、外部排序及 `0.2.2` building/LUCC 五格式对比）
+
+## 测试与构建
+
+- [测试与复现](TESTING.md)（Rust 回归、PostGIS 集成、浏览器 Playwright 测试与基准脚本入口）
+- [构建本地预览包（中文）](PREVIEW.zh-CN.md) 与 [Build a local preview（English）](PREVIEW.md)
+- [版本变更](../CHANGELOG.md)
+
+首次使用请看 [README.zh-CN.md](../README.zh-CN.md) 或 [README.md](../README.md)。

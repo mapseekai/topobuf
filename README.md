@@ -14,15 +14,18 @@ Install Rust 1.92 or later along with a C and C++ toolchain. On Debian or Ubuntu
 
 ```sh
 cargo build --release --locked --workspace
-./target/release/topobuf --version
+export PATH="$PWD/target/release:$PATH"
+topobuf --version
 ```
+
+You can also run `cargo install --locked --path crates/topobuf-cli` to put `topobuf` on your `PATH`.
 
 2. Encode the sample into a fresh output directory and verify the result.
 
 ```sh
 mkdir -p out
-./target/release/topobuf encode examples/adjacent.geojson out/adjacent.topobuf
-./target/release/topobuf inspect out/adjacent.topobuf --verify
+topobuf encode examples/adjacent.geojson out/adjacent.topobuf
+topobuf inspect out/adjacent.topobuf --verify
 ```
 
 The report lists one chunk and two features whose source polygons share an edge.
@@ -30,10 +33,10 @@ The report lists one chunk and two features whose source polygons share an edge.
 3. Decode the file back to GeoJSON and open `out/restored.geojson` in your GIS.
 
 ```sh
-./target/release/topobuf decode out/adjacent.topobuf out/restored.geojson
+topobuf decode out/adjacent.topobuf out/restored.geojson
 ```
 
-Coordinate order, ring starts, and repeated vertices stay intact, though JSON whitespace and number formatting can change. TopoBuf reads GeoJSON, TopoJSON, WKB, EWKB, and line-delimited records, and the `postgis` subcommand exports tables or queries. Run `./target/release/topobuf postgis --help` for connection options.
+Coordinate order, ring starts, and repeated vertices stay intact, though JSON whitespace and number formatting can change. TopoBuf reads GeoJSON, TopoJSON, WKB, EWKB, and line-delimited records, and the `postgis` subcommand exports tables or queries. Run `topobuf postgis --help` for connection options.
 
 ## Choose the file layout
 
@@ -47,7 +50,7 @@ Coordinate order, ring starts, and repeated vertices stay intact, though JSON wh
 
 Zstd is the default. Both optional shuffling modes require a reader that supports codec 4. Layers share a single coordinate reference system and dimension count, while each layer defines its own geometry type and property schema.
 
-Both spatial modes reorder rows, so track features with explicit IDs. Sorting only moves whole features and preserves every coordinate bit. In Rust, set `EncodeOptions.partition`; the CLI accepts the same modes for `encode` and `postgis`. For NDJSON and PostGIS streams, the writer sorts batches inside one temporary file and merges them with buffered reads, so reserve disk space for the spool. See the [10-million-row benchmark](docs/benchmarks/EXTERNAL.md) and the [three-mode benchmark](docs/PARTITION-BENCHMARK.md).
+Both spatial modes reorder rows, so track features with explicit IDs. Sorting only moves whole features and preserves every coordinate bit. In Rust, set `EncodeOptions.partition`; the CLI accepts the same modes for `encode` and `postgis`. For NDJSON and PostGIS streams, the writer sorts batches inside one temporary file and merges them with buffered reads, so reserve disk space for the spool. See the [10-million-row benchmark](docs/benchmarks/EXTERNAL.md) and the [three-mode benchmark](docs/benchmarks/PARTITION.md).
 
 ## Use the SDKs
 
@@ -59,6 +62,7 @@ The browser SDK fetches only visible chunks over HTTP. Follow the [browser guide
 
 - [Protobuf schema](crates/topobuf/proto/topobuf.proto)
 - [Wire layout in Chinese](docs/FORMAT.md)
-- [Spatial benchmarks in Chinese](docs/SPATIAL-BENCHMARK.md)
+- [Spatial benchmarks in Chinese](docs/benchmarks/SPATIAL.md)
+- [Benchmarks overview in Chinese](docs/benchmarks/README.md)
 - [Change log](CHANGELOG.md)
 - [Apache License 2.0](LICENSE)

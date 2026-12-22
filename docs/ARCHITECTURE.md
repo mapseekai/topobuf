@@ -11,7 +11,7 @@
 | `@topobuf/js` | URL 与本地输入、目录、HTTP Range、BBox 粗筛、缓存和并发读取控制 |
 | `@topobuf/worker` | 有界队列、独立 WASM 实例、任务取消、超时重建和 Transferable 输出 |
 
-[`crates/topobuf/proto/topobuf.proto`](../crates/topobuf/proto/topobuf.proto) 是协议模型的唯一来源，由 vendored protoc 生成 `prost` 绑定。Rust 核心代码使用 safe Rust，依赖库、压缩工作区和宿主资源各自受检查和预算约束。
+[`crates/topobuf/proto/topobuf.proto`](../crates/topobuf/proto/topobuf.proto) 是协议模型的唯一来源，对应的 `prost` 绑定已预先生成并签入 `crates/topobuf/src/proto.rs`，日常构建无需调用 `protoc`。Rust 核心代码使用 safe Rust，依赖库、压缩工作区和宿主资源各自受检查和预算约束。
 
 ## 编码执行路径
 
@@ -84,4 +84,4 @@ BBox 是保守的空间目录，块解码时会核对包含关系。全文件 `v
 
 ## 实测说明
 
-[基准总览](BENCHMARKS.md) 分别记录了 building 和 LUCC 的原始文件体积、压缩体积、完整对象展开耗时和进程峰值 RSS。在 LUCC 数据集上，坐标载荷占 TopoBuf 原始编码文件的 97.65%，属性、位图和字典合计只有 0.4039 MiB。优化文件体积或解压速度时，坐标布局和解压路径是首要关注点。
+[基准报告总览](benchmarks/README.md) 分别记录了 building 和 LUCC 的原始文件体积、压缩体积、完整对象展开耗时和进程峰值 RSS。在 LUCC 数据集上，坐标载荷占 TopoBuf 原始编码文件的 97.65%，属性、位图和字典合计只有 0.4039 MiB。优化文件体积或解压速度时，坐标布局和解压路径是首要关注点。

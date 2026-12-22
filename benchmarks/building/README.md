@@ -42,4 +42,4 @@ python3 benchmarks/building/report.py
 - TopoBuf 和 Arrow 每批 10,000 个要素。FlatGeobuf 同时测有索引和无索引版本。
 - 整文件 gzip-6 用于衡量全量传输体积，与独立 Chunk 压缩分开记录。GeoArrow 内部 Zstd 只测体积和原生解压保真。
 
-[详细报告](../../docs/benchmarks/BUILDING-2026-09-28.md) · [基准总览](../../docs/BENCHMARKS.md) · [机器可读结果](../../docs/benchmarks/data/BUILDING-2026-09-28.json)
+[详细报告](../../docs/benchmarks/BUILDING-2026-09-28.md) · [基准总览](../../docs/benchmarks/README.md) · [机器可读结果](../../docs/benchmarks/data/BUILDING-2026-09-28.json)

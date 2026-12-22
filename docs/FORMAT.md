@@ -257,4 +257,4 @@ Rust Reader 和浏览器 SDK 首次做空间查询时，会按目录顺序在内
 - WKB / EWKB / ISO WKB: https://libgeos.org/specifications/wkb/
 - PostGIS EWKB: https://postgis.net/docs/ST_AsEWKB.html
 
-TopoBuf 文件需要由专用 Reader 解码，再通过转换适配器输出为其他格式。实测空间占用和转换结果见 [基准总览](BENCHMARKS.md)。
+TopoBuf 文件需要由专用 Reader 解码，再通过转换适配器输出为其他格式。实测空间占用和转换结果见 [基准报告总览](benchmarks/README.md)。
